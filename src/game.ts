@@ -2,6 +2,7 @@ import * as T from 'three'
 import { ammoHitRadiusSquared, piercingLaunch, targetDepth } from './aim'
 import { height, makeArena, makeCreature, makeGun } from './art'
 import { elementalMultiplier, waves, wildAttacks } from './encounters'
+import type { ArenaHandle } from './art'
 import { addCatch, catchChance, nextSlot, roster, startingParty } from './roster'
 import type { Sound } from './audio'
 import type { Species } from './roster'
@@ -30,6 +31,7 @@ type Wild = ReturnType<typeof makeCreature> & {
   x: number; z: number; phase: number; attack: number; slow: number; root: number
   burn: number; hurt: number; aggro: boolean; pending: boolean; apex: boolean
   warning: T.Mesh; windup: number; aim: T.Vector3
+  yaw: number; stride: number; lunge: number
 }
 type Shot = {
   mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; velocity: T.Vector3; life: number; kind: 'ammo' | 'sphere' | 'enemy'
@@ -66,9 +68,12 @@ export class Game {
   private flashTime = 0
   private readonly flash = new T.Mesh(shardGeometry, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false }))
   private readonly flashCore = new T.Mesh(shardGeometry, new T.MeshBasicMaterial({ color: '#fff7da', transparent: true, depthWrite: false, toneMapped: false }))
+  private switchAnim = 0
+  private walkBob = 0
   private lift = 0
   private jumpSpeed = 0
   private last = 0
+  private arena: ArenaHandle
   private monsters: Wild[] = []
   private shots: Shot[] = []
   private bursts: Burst[] = []
@@ -99,7 +104,7 @@ export class Game {
     this.flashCore.renderOrder = 1
     this.flash.add(this.flashCore)
     this.gun.muzzle.add(this.flash)
-    makeArena(this.scene)
+    this.arena = makeArena(this.scene)
     this.reset()
     this.resize()
     window.addEventListener('resize', () => this.resize())
@@ -137,6 +142,7 @@ export class Game {
   slot(index: number) {
     const species = this.party[index]
     if (!species) return false
+    if (this.active !== index) this.switchAnim = 1
     this.active = index
     this.gun.core.color.set(roster[species].color)
     this.gun.core.emissive.set(roster[species].color)
@@ -266,13 +272,16 @@ export class Game {
     tag.innerHTML = `<div><b>${roster[species].glyph}</b> ${apex ? 'Apex ' : ''}${roster[species].name}</div><i></i><span></span><small></small>`
     this.tags.append(tag)
     const maxHp = apex ? 180 : 64 + (this.wave - 1) * 12
-    this.monsters.push({ ...visual, tag, warning, x, z, species, apex, phase: index * 2.3, maxHp, hp: maxHp,
-      attack: 1.5 + index * .55, windup: 0, aim: new T.Vector3(), slow: 0, root: 0, burn: 0, hurt: 0, aggro: false, pending: false })
+    const phase = index * 2.3
+    const yaw = Math.atan2(this.camera.position.x - x, this.camera.position.z - z)
+    this.monsters.push({ ...visual, tag, warning, x, z, species, apex, phase, maxHp, hp: maxHp,
+      attack: 1.5 + index * .55, windup: 0, aim: new T.Vector3(), slow: 0, root: 0, burn: 0, hurt: 0, aggro: false, pending: false, yaw, stride: phase, lunge: 0 })
   }
 
   private removeWild(m: Wild) {
     m.group.removeFromParent()
     m.warning.removeFromParent()
+    m.statusMat.dispose()
     m.tag.remove()
   }
 
@@ -397,7 +406,9 @@ export class Game {
       this.jumpSpeed -= 18 * dt
       if (this.lift === 0) this.jumpSpeed = 0
     }
-    camera.position.y = height(camera.position.x, camera.position.z) + 2.04 + this.lift + (side || forward ? Math.sin(this.time * 13) * .042 : 0)
+    const moving = Boolean(side || forward)
+    this.walkBob += ((moving ? 1 : 0) - this.walkBob) * Math.min(1, dt * 10)
+    camera.position.y = height(camera.position.x, camera.position.z) + 2.04 + this.lift + Math.sin(this.time * 12) * .038 * this.walkBob
     camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
   }
 
@@ -418,14 +429,90 @@ export class Game {
         this.updateWildAttack(m, dx, dz, distance, dt)
       }
       if (m.pending) continue
-      m.group.position.set(m.x, height(m.x, m.z) + Math.abs(Math.sin(visualTime * 4.3 + m.phase)) * (m.root ? .02 : .17), m.z)
-      m.group.rotation.set(0, Math.atan2(dx, dz), Math.sin(visualTime * 6 + m.phase) * .038 + m.hurt * 1.55)
-      m.tail.rotation.y = Math.sin(visualTime * 6 + m.phase) * .36
+      m.lunge = Math.max(0, m.lunge - dt * 3.8)
+      const hpRatio = m.hp / m.maxHp
+      const weak = hpRatio < .4
+      const activeSpeed = m.root > 0 ? .15 : (m.slow > 0 ? .5 : 1) * (weak ? .72 : 1) * (m.aggro ? 1.25 : .92)
+      m.stride += dt * 5.2 * activeSpeed
+
+      // Smooth shortest-angle yaw interpolation
+      const targetYaw = Math.atan2(dx, dz)
+      let deltaYaw = targetYaw - m.yaw
+      while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2
+      while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2
+      m.yaw += deltaYaw * Math.min(1, dt * 8.5)
+
+      const hopWave = Math.abs(Math.sin(visualTime * (weak ? 3.2 : 4.4) + m.phase))
+      const hopHeight = m.root > 0 ? .015 : hopWave * (weak ? .11 : .18)
+      const groundY = height(m.x, m.z)
+      m.group.position.set(m.x, groundY + hopHeight, m.z)
+
+      // Attack telegraph wind-up synced with encounter windup
+      const windup = m.windup > 0 ? Math.min(1, m.windup * 1.4) : 0
+      const forwardLean = (m.aggro && !m.root ? .09 : .02) + m.lunge * .26 - windup * .18 - m.hurt * .8
+      m.group.rotation.set(forwardLean, m.yaw, Math.sin(m.stride) * .045 + m.hurt * 1.4)
+
+      // Squash & stretch on hop + hurt pop
+      const stretch = 1 + (hopWave - .45) * (m.root > 0 ? .02 : .13) + m.lunge * .12 - m.hurt * .65
+      const squash = 1 / Math.sqrt(Math.max(.65, stretch))
+      m.body.scale.set(squash, stretch, squash)
+
+      // Articulated limbs & head
+      const swing = Math.sin(m.stride) * (m.root > 0 ? .08 : .42)
+      m.leftFoot.position.z = .04 + swing * .26
+      m.rightFoot.position.z = .04 - swing * .26
+      m.leftFoot.position.y = .22 + Math.max(0, -swing) * .12
+      m.rightFoot.position.y = .22 + Math.max(0, swing) * .12
+
+      m.leftArm.rotation.x = -swing * .75 - windup * .7 - m.lunge * .5
+      m.rightArm.rotation.x = swing * .75 - windup * .7 - m.lunge * .5
+      m.head.rotation.x = (weak ? .14 : 0) + Math.sin(visualTime * 3.1 + m.phase) * .05 - windup * .12
+      m.head.rotation.z = Math.sin(visualTime * 2.4 + m.phase) * .06
+      m.tail.rotation.y = Math.sin(visualTime * (m.aggro ? 8.5 : 5.5) + m.phase) * .42
+      m.tail.rotation.x = Math.cos(visualTime * 4.2 + m.phase) * .1
+
+      // Species-specific silhouette accent motion
+      if (m.species === 'cryo') {
+        m.accent.position.y = Math.sin(visualTime * 3.6 + m.phase) * .06
+        m.accent.rotation.y = visualTime * 1.4 + m.phase
+      } else if (m.species === 'leaf') {
+        m.accent.rotation.z = Math.sin(visualTime * 3.2 + m.phase) * .12
+      } else if (m.species === 'aqua') {
+        m.accent.rotation.z = Math.sin(visualTime * 5 + m.phase) * .1
+      }
+
+      // Encounter attack telegraph ring
       m.warning.visible = m.windup > 0
       if (m.warning.visible) {
         const attack = wildAttacks[m.species]
-        m.warning.position.set(m.x, height(m.x, m.z) + .19, m.z)
+        m.warning.position.set(m.x, groundY + .19, m.z)
         m.warning.scale.setScalar(attack.kind === 'melee' ? attack.range : m.apex ? 1.8 : 1.15)
+      }
+
+      // Ground status / catchable indicator ring (pinned to ground Y)
+      m.statusRing.position.y = (.06 - hopHeight) / m.group.scale.y
+      if (m.root > 0) {
+        m.statusRing.visible = true
+        m.statusMat.color.set('#a8f08a')
+        m.statusMat.opacity = .75
+        m.statusRing.scale.setScalar(1.04 + Math.sin(visualTime * 9) * .05)
+      } else if (m.burn > 0) {
+        m.statusRing.visible = true
+        m.statusMat.color.set('#ff8b4a')
+        m.statusMat.opacity = .72
+        m.statusRing.scale.setScalar(1 + Math.sin(visualTime * 12) * .08)
+      } else if (m.slow > 0) {
+        m.statusRing.visible = true
+        m.statusMat.color.set('#66ddff')
+        m.statusMat.opacity = .68
+        m.statusRing.scale.setScalar(1 + Math.sin(visualTime * 6) * .05)
+      } else if (weak) {
+        m.statusRing.visible = true
+        m.statusMat.color.set('#ffd878')
+        m.statusMat.opacity = .48 + Math.sin(visualTime * 6.5 + m.phase) * .22
+        m.statusRing.scale.setScalar(1.02 + Math.sin(visualTime * 6.5 + m.phase) * .08)
+      } else {
+        m.statusRing.visible = false
       }
     }
   }
@@ -443,6 +530,7 @@ export class Game {
       m.windup = Math.max(0, m.windup - dt)
       if (m.windup) return
       m.attack = attack.recovery + (m.phase % .4)
+      m.lunge = attack.kind === 'melee' ? 1 : .85
       if (attack.kind === 'melee') {
         if (distance < attack.range && this.lift < .8) this.hurt(attack.damage)
       } else {
@@ -625,12 +713,17 @@ export class Game {
   private updateTags() {
     this.camera.updateMatrixWorld()
     for (const m of this.monsters) {
-      const projected = this.vec.set(m.x, m.group.position.y + 2.18 * m.group.scale.x, m.z).project(this.camera)
-      const visible = !m.pending && Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1 && projected.z > 0 && projected.z < 1 && this.camera.position.distanceTo(m.group.position) < 27
+      const dist = this.camera.position.distanceTo(m.group.position)
+      const projected = this.vec.set(m.x, m.group.position.y + 2.24 * m.group.scale.x, m.z).project(this.camera)
+      const visible = !m.pending && Math.abs(projected.x) < 1.02 && Math.abs(projected.y) < 1.02 && projected.z > 0 && projected.z < 1 && dist < 29
       m.tag.hidden = !visible
       if (!visible) continue
       const hp = m.hp / m.maxHp
-      m.tag.style.transform = `translate(${(projected.x * .5 + .5) * innerWidth}px,${(.5 - projected.y * .5) * innerHeight}px) translate(-50%,-100%)`
+      const px = T.MathUtils.clamp((projected.x * .5 + .5) * innerWidth, 56, innerWidth - 56)
+      const py = T.MathUtils.clamp((.5 - projected.y * .5) * innerHeight, 74, innerHeight - 110)
+      const scale = T.MathUtils.clamp(1.08 - (dist - 6) * .018, .78, 1.04)
+      m.tag.style.transform = `translate(${px}px,${py}px) translate(-50%,-100%) scale(${scale.toFixed(3)})`
+      m.tag.style.zIndex = String(Math.max(1, Math.round(100 - dist)))
       m.tag.style.setProperty('--hp', String(hp))
       m.tag.classList.toggle('weak', hp < .4)
       const matchup = elementalMultiplier(this.species, m.species)
@@ -640,7 +733,12 @@ export class Game {
       if (label.textContent !== text) label.textContent = text
       m.tag.classList.toggle('charging', Boolean(warning))
       m.tag.classList.toggle('resists', matchup < 1)
-      m.tag.lastElementChild!.textContent = hp < .4 ? `◈ ${Math.round(catchChance(m.hp, m.maxHp) * 100)}% catch` : ''
+      const status = m.root > 0 ? 'SNARED' : m.burn > 0 ? 'BURN' : m.slow > 0 ? 'SLOW' : ''
+      const badge = m.tag.lastElementChild!
+      badge.textContent = hp < .4
+        ? `◈ ${Math.round(catchChance(m.hp, m.maxHp) * 100)}% CATCH${status ? ` · ${status}` : ''}`
+        : status
+      m.tag.classList.toggle('has-status', Boolean(status) && hp >= .4)
     }
   }
 
@@ -685,8 +783,11 @@ export class Game {
       }
       this.updateShots(dt)
       this.recoil *= Math.exp(-dt * 15)
+      this.switchAnim = Math.max(0, this.switchAnim - dt * 5.2)
     }
-    this.updateWild(dt, this.running ? this.time : this.time === 0 ? now / 1000 : this.time)
+    const visualTime = this.running ? this.time : this.time === 0 ? now / 1000 : this.time
+    this.arena.update(visualTime)
+    this.updateWild(dt, visualTime)
     if (this.running) {
       this.bursts = this.bursts.filter(burst => {
         burst.age += dt
@@ -702,10 +803,14 @@ export class Game {
       })
     }
     const t = this.time
-    const side = T.MathUtils.clamp(this.camera.aspect * .255, .20, .64)
-    this.gun.group.position.set(side + Math.sin(t * 5) * .012, -.46 + Math.sin(t * 4) * .008 + this.recoil * .045, -1.13 + this.recoil * .22)
-    this.gun.group.scale.setScalar(.90)
-    this.gun.group.rotation.set(.065 + this.recoil * .26, .25, -.10 - this.recoil * .055)
+    const side = T.MathUtils.clamp(this.camera.aspect * .31, .28, .66)
+    const gunScale = T.MathUtils.clamp(.76 + this.camera.aspect * .07, .78, .88)
+    const dip = Math.sin(this.switchAnim * Math.PI) * .18
+    const bobX = Math.cos(t * 6) * .014 * this.walkBob
+    const bobY = Math.abs(Math.sin(t * 6)) * .016 * this.walkBob
+    this.gun.group.position.set(side + Math.sin(t * 4.5) * .009 + bobX, -.47 + Math.sin(t * 3.8) * .007 + this.recoil * .045 - bobY - dip, -1.16 + this.recoil * .22)
+    this.gun.group.scale.setScalar(gunScale)
+    this.gun.group.rotation.set(.055 + this.recoil * .26 - dip * 1.1, .25, -.09 - this.recoil * .055)
     this.gun.core.emissiveIntensity = .71 + this.recoil * 1.2 + Math.sin(t * 3.8) * .08
     this.gun.group.visible = this.running
     this.tags.hidden = !this.running

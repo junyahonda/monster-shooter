@@ -1,4 +1,5 @@
 import { Game } from './game'
+import { waves } from './encounters'
 import { roster } from './roster'
 import type { Species } from './roster'
 import './style.css'
@@ -27,7 +28,7 @@ app.innerHTML = `
   <section id="hud" aria-label="Game HUD" hidden>
     <header class="hud-top">
       <div class="hud-brand">${reserve}<div><strong>WILDSPARK RESERVE</strong><small>01 / THE GLIMMERFIELDS</small></div></div>
-      <div class="wave"><span>WAVE</span><strong id="wave">01</strong><div id="wave-progress" class="wave-progress"></div></div>
+      <div class="wave"><span>WAVE</span><strong id="wave">01 / 04</strong><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
       <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button id="pause" aria-label="Pause">Ⅱ</button></div>
     </header>
     <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
@@ -53,13 +54,13 @@ app.innerHTML = `
       <div class="intro">
         <div class="overline"><i></i> WILDSPARK RESERVE &nbsp; / &nbsp; FIELD OPS</div>
         <h1 id="headline">MONSTER<br><em>SHOOTER</em><span>.</span></h1>
-        <p id="description">Catch wild monsters. Load them into your gun. Hold the Glimmerfields with a crew of your own.</p>
+        <p id="description">Catch wild monsters and load them into your gun. Clear four waves to secure the Glimmerfields.</p>
         <button class="deploy" id="deploy"><span id="deploy-label">Enter the reserve</span>${arrow}</button>
         <div class="desktop-note" id="desktop-note">DESKTOP PLAY &nbsp; / &nbsp; KEYBOARD + MOUSE</div>
       </div>
       <aside class="field-card" aria-label="Field guide">
         <div class="field-header"><span>FIELD GUIDE</span><b>3 STEPS</b></div>
-        <div class="brief"><div>${target}</div><section><strong>Weaken the wild</strong><p>Fire elemental ammo to lower a monster’s HP.</p></section></div>
+        <div class="brief"><div>${target}</div><section><strong>Read the wild</strong><p>Match ammo to weaknesses. Move when an attack warning appears.</p></section></div>
         <div class="brief"><div>${capture}</div><section><strong>Make the catch</strong><p>Throw a sphere with <kbd>E</kbd> or right-click. Low HP improves your odds.</p></section></div>
         <div class="brief"><div>${icon('m12 2-9 12h8l1 8 9-12h-8l-1-8Z', 19)}</div><section><strong>Switch your crew</strong><p><kbd>1–4</kbd> swaps monsters. <kbd>Q</kbd> uses the active ability.</p></section></div>
       </aside>
@@ -112,14 +113,20 @@ function drawHud() {
   }
   set('hp', String(Math.ceil(game.hp)))
   el('health-fill').style.width = game.hp + '%'
+  el('hp').closest('.health')!.classList.toggle('critical', game.hp <= 30)
   set('spheres', String(game.spheres))
   set('score', String(game.score).padStart(4, '0'))
   set('caught', String(game.caught).padStart(2, '0'))
-  set('wave', String(game.wave).padStart(2, '0'))
-  if (el('wave-progress').dataset.count !== String(game.inWave)) {
-    el('wave-progress').dataset.count = String(game.inWave)
-    el('wave-progress').innerHTML = Array.from({ length: 5 }, (_, i) => `<i class="${i < game.inWave ? 'filled' : ''}"></i>`).join('')
+  set('wave', `${String(game.wave).padStart(2, '0')} / ${String(waves.length).padStart(2, '0')}`)
+  const progress = `${game.inWave}/${game.waveSize}`
+  if (el('wave-progress').dataset.count !== progress) {
+    el('wave-progress').dataset.count = progress
+    el('wave-progress').setAttribute('aria-label', `${game.inWave} of ${game.waveSize} monsters cleared`)
+    el('wave-progress').innerHTML = Array.from({ length: game.waveSize }, (_, i) => `<i class="${i < game.inWave ? 'filled' : ''}"></i>`).join('')
   }
+  const rest = game.breakSeconds
+  el('wave-break').hidden = !rest
+  if (rest) set('wave-break', `NEXT WAVE IN ${rest}s`)
   if (el('pips').dataset.count !== String(game.spheres)) {
     el('pips').dataset.count = String(game.spheres)
     el('pips').innerHTML = Array.from({ length: 5 }, (_, i) => `<i class="${i < game.spheres ? 'filled' : ''}"></i>`).join('')
@@ -138,8 +145,9 @@ function pause(mode: 'paused' | 'end') {
   hud.hidden = true
   screen.hidden = false
   if (mode === 'end') {
-    el('headline').innerHTML = 'RUN<br><em>COMPLETE</em><span>.</span>'
-    set('description', `Wave ${game.wave} · ${game.caught} caught · ${game.score} score. Gear up and try a fresh run.`)
+    const won = game.result === 'won'
+    el('headline').innerHTML = won ? 'RESERVE<br><em>SECURED</em><span>.</span>' : 'SUIT<br><em>OFFLINE</em><span>.</span>'
+    set('description', `${won ? 'Apex encounter cleared' : `Reached wave ${game.wave} of ${waves.length}`} · ${game.caught} caught · ${game.score} score.`)
     set('deploy-label', 'Start a new run')
   } else {
     el('headline').innerHTML = 'FIELD OPS<br><em>PAUSED</em><span>.</span>'
@@ -177,7 +185,12 @@ if (game!) {
   const fallback = () => { if (game.running && !isLocked()) toast('Drag or use arrow keys to aim · tap to fire') }
 
   deploy.addEventListener('click', () => {
-    if (game.dead) game.reset()
+    if (game.result) {
+      game.reset()
+      el('toast').classList.remove('show')
+      el('hurt').classList.remove('flash')
+      el('crosshair').classList.remove('hit')
+    }
     game.running = true
     screen.hidden = true
     hud.hidden = false

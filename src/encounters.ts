@@ -65,12 +65,12 @@ const strongAgainst: Record<Species, readonly Species[]> = {
 }
 
 export function wildMaxHp(rarity: Rarity, level: number, apex: boolean) {
-  if (apex) return 180 + (level - 1) * 12
+  if (apex) return 420
   return 64 + (level - 1) * 8 + { common: 0, rare: 18, legendary: 32 }[rarity]
 }
 
-export function elementalMultiplier(ammo: Species, target: Species) {
-  if (strongAgainst[ammo].includes(target)) return 1.5
+export function elementalMultiplier(ammo: Species, target: Species, apex = false) {
+  if (strongAgainst[ammo].includes(target)) return apex ? 1.25 : 1.5
   if (ammo === target || strongAgainst[target].includes(ammo)) return .7
   return 1
 }

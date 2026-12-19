@@ -48,6 +48,26 @@ test('a Novaray volley hits at its usual range, but strafing dodges it', () => {
   assert.equal(engage(true), 100)
 })
 
+test('Apex Solarion keeps its telegraph and recovers faster than regular Solarion', t => {
+  const target = Object.assign(wild('solar', 420), { apex: true, aggro: true, attack: 0, windup: 0, phase: 0, aim: new Vector3() })
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  game.camera.position.set(9, 2.04, 0)
+  game.nextWindup = 0
+  game.projectile = t.mock.fn()
+  game.updateWildAttack(target, 9, 0, 9, .05)
+  assert.equal(target.windup, 1.3)
+  assert.equal(game.projectile.mock.callCount(), 0)
+  game.updateWildAttack(target, 9, 0, 9, target.windup)
+  assert.equal(game.projectile.mock.callCount(), 3)
+  assert.equal(target.attack, 1.9)
+
+  target.apex = false
+  target.windup = 1.12
+  game.updateWildAttack(target, 9, 0, 9, target.windup)
+  assert.equal(target.attack, 2.7)
+})
+
 test('only a defeat rolls once for capture, and a duplicate levels the linked monster', t => {
   const target = wild('pyro', 20)
   const game = gameWith(target)

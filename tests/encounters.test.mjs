@@ -18,7 +18,14 @@ test('a small opening squad ramps into a mixed final encounter with one countera
   const final = waves.at(-1)
   assert.ok(waves.slice(0, -1).every(wave => !wave.apex))
   assert.equal(final.members.filter(species => species === final.apex).length, 1)
-  assert.ok(startingParty().some(member => member && elementalMultiplier(member.species, final.apex) > 1))
+  assert.ok(startingParty().some(member => member && elementalMultiplier(member.species, final.apex, true) > 1))
+})
+
+test('Apex Solarion has a larger health pool and takes a smaller bonus from its water weakness', () => {
+  assert.equal(wildMaxHp('legendary', levels.length, true), 420)
+  assert.equal(wildMaxHp('legendary', levels.length, false), 136)
+  assert.equal(elementalMultiplier('aqua', 'solar', true), 1.25)
+  assert.equal(elementalMultiplier('aqua', 'solar'), 1.5)
 })
 
 test('zones have distinct palettes and formations, and ramp enemy pace and player upgrades', () => {

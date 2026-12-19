@@ -604,7 +604,7 @@ export class Game {
     if (m.windup) {
       m.windup = Math.max(0, m.windup - dt)
       if (m.windup) return
-      m.attack = attack.recovery + (m.phase % .4)
+      m.attack = (m.apex ? 1.9 : attack.recovery) + (m.phase % .4)
       m.lunge = attack.kind === 'melee' ? 1 : .85
       if (attack.kind === 'melee') {
         if (distance < attack.range && this.lift < .8) this.hurt(attack.damage)
@@ -691,14 +691,14 @@ export class Game {
           if (shot.species === 'pyro') applyBurn(m, 1.4, 5.5 * shot.levelMultiplier)
           if (shot.species === 'aqua') m.slow = 2.2
           if (shot.species === 'cryo') m.slow = 1.1
-          this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species), shot.species)
+          this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species, m.apex), shot.species)
           if (shot.species === 'volt') {
             const other = this.monsters.find(candidate => candidate !== m && Math.hypot(candidate.x - m.x, candidate.z - m.z) < 5.4)
             if (other) {
               const end = this.monsterCenter(other, new T.Vector3())
               const bolt = this.projectileArc(point, end)
               this.bursts.push({ mesh: bolt, duration: .15, age: 0, size: 0 })
-              this.damage(other, 9 * shot.levelMultiplier * elementalMultiplier(shot.species, other.species), shot.species)
+              this.damage(other, 9 * shot.levelMultiplier * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
             }
           }
           if (!isPiercing(shot.species)) { shot.life = 0; break }
@@ -743,7 +743,7 @@ export class Game {
       m.tag.style.transform = `translate(${px}px,${py}px) translate(-50%,-100%) scale(${scale.toFixed(3)})`
       m.tag.style.zIndex = String(Math.max(1, Math.round(100 - dist)))
       m.tag.style.setProperty('--hp', String(hp))
-      const matchup = elementalMultiplier(this.species, m.species)
+      const matchup = elementalMultiplier(this.species, m.species, m.apex)
       const warning = m.windup ? wildAttacks[m.species].label : ''
       const label = m.tag.querySelector('span')!
       const text = warning || (matchup > 1 ? `Weak to ${roster[this.species].element}` : matchup < 1 ? `Resists ${roster[this.species].element}` : '')

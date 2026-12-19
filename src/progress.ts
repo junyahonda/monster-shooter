@@ -21,7 +21,13 @@ export function recordProgress(storage: Storage | undefined, previous: Progress,
   const furthestLevel = Math.max(previous.furthestLevel, level)
   const completed = previous.completed || won
   if (bestScore === previous.bestScore && furthestLevel === previous.furthestLevel && completed === previous.completed) return previous
-  const next = { bestScore, furthestLevel, completed }
+  const saved = loadProgress(storage)
+  const next = {
+    bestScore: Math.max(bestScore, saved.bestScore),
+    furthestLevel: Math.max(furthestLevel, saved.furthestLevel),
+    completed: completed || saved.completed,
+  }
+  if (next.bestScore === saved.bestScore && next.furthestLevel === saved.furthestLevel && next.completed === saved.completed) return next
   try { storage?.setItem(key, JSON.stringify(next)) } catch { /* Storage may be blocked. */ }
   return next
 }

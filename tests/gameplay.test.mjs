@@ -174,6 +174,19 @@ test('best score, furthest level, and victory persist through lower-scoring runs
   assert.equal(recordProgress(storage, victory, 5000, 1, false).bestScore, 5000)
 })
 
+test('a stale tab merges better records saved by another tab before writing', () => {
+  const data = new Map()
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+  const stale = recordProgress(storage, loadProgress(storage), 500, 2, false)
+  recordProgress(storage, stale, 3000, levels.length, true)
+  const victory = { bestScore: 3000, furthestLevel: levels.length, completed: true }
+  assert.deepEqual(recordProgress(storage, stale, 1000, 3, false), victory)
+  assert.deepEqual(loadProgress(storage), victory)
+  const merged = { ...victory, bestScore: 4000 }
+  assert.deepEqual(recordProgress(storage, stale, 4000, 4, false), merged)
+  assert.deepEqual(loadProgress(storage), merged)
+})
+
 test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Flare', () => {
   const target = wild('leaf', 100)
   const game = gameWith(target)

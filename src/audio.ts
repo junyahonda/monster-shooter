@@ -2,7 +2,7 @@ import type { Species } from './roster'
 
 type Voice = [wave: OscillatorType | 'noise', start: number, end: number, length: number, gain: number, delay?: number]
 type ElementSfx = 'shot' | 'hit' | 'ability'
-type CommonSfx = 'throw' | 'engage' | 'caught' | 'escaped' | 'miss' | 'hurt' | 'switch' | 'resume' | 'pause' | 'end' | 'toggle'
+type CommonSfx = 'caught' | 'escaped' | 'hurt' | 'switch' | 'resume' | 'pause' | 'end' | 'toggle'
 export type Sound = [kind: ElementSfx, element: Species] | [kind: CommonSfx]
 
 const elements: Record<Species, Record<ElementSfx, Voice[]>> = {
@@ -31,14 +31,21 @@ const elements: Record<Species, Record<ElementSfx, Voice[]>> = {
     hit: [['sine', 1360, 940, .14, .13], ['noise', 3000, 1300, .10, .18]],
     ability: [['triangle', 520, 490, .30, .17], ['sine', 783, 748, .30, .19, .09], ['sine', 1174, 1090, .33, .14, .17], ['noise', 2500, 1450, .38, .15]],
   },
+  plasma: {
+    shot: [['sawtooth', 470, 175, .11, .16], ['sine', 620, 225, .13, .18, .04]],
+    hit: [['triangle', 740, 95, .12, .17], ['noise', 1600, 720, .09, .13]],
+    ability: [['sine', 420, 62, .48, .28], ['triangle', 280, 54, .38, .16, .13]],
+  },
+  solar: {
+    shot: [['triangle', 1340, 270, .21, .23], ['noise', 1900, 420, .14, .19]],
+    hit: [['sawtooth', 370, 62, .15, .16], ['noise', 2400, 250, .13, .22]],
+    ability: [['triangle', 220, 880, .34, .23], ['sine', 440, 1320, .35, .18, .09], ['noise', 2100, 340, .42, .25, .18]],
+  },
 }
 
 const common: Record<CommonSfx, Voice[]> = {
-  throw: [['sine', 180, 720, .16, .23], ['noise', 470, 1450, .18, .19]],
-  engage: [['triangle', 610, 320, .085, .18], ['sine', 510, 730, .11, .20, .10]],
   caught: [['triangle', 523, 523, .18, .24], ['triangle', 659, 659, .19, .22, .105], ['triangle', 784, 784, .20, .22, .21], ['sine', 1047, 1047, .35, .23, .315]],
   escaped: [['triangle', 390, 190, .15, .20], ['triangle', 270, 100, .20, .20, .13]],
-  miss: [['triangle', 240, 90, .10, .13]],
   hurt: [['sawtooth', 116, 49, .16, .16], ['noise', 310, 90, .15, .17]],
   switch: [['triangle', 360, 600, .085, .16]],
   resume: [['triangle', 330, 490, .12, .19], ['sine', 540, 710, .14, .16, .07]],

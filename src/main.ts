@@ -1,18 +1,21 @@
 import { Sfx } from './audio'
 import { Game } from './game'
 import { waves } from './encounters'
-import { roster } from './roster'
+import { rarityLabel, roster } from './roster'
 import type { Species } from './roster'
 import { loadSettings, saveSettings } from './settings'
 import './style.css'
 
 const icon = (d: string, size = 20) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
 const reserve = icon('m12 2 10 5.5v9L12 22 2 16.5v-9L12 2Zm0 5 2.2 3.4 3.8.6-2.8 2.8.6 3.8-3.8-1.8-3.8 1.8.6-3.8L6 11l3.8-.6L12 7Z', 26)
-const sphere = icon('M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h6m8 0h6m-6 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z')
 const heart = icon('M3 11h4l2-5 4 12 2-7h6')
 const arrow = icon('M4 12h15m-6-6 6 6-6 6')
 const target = icon('M12 2v5m0 10v5M2 12h5m10 0h5m-3-5a8 8 0 1 1-11-1', 19)
 const capture = icon('M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m0-9a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z', 19)
+const rarityBadge = (species: Species) => {
+  const { rarity } = roster[species]
+  return `<em class="rarity" data-rarity="${rarity}">${rarityLabel[rarity]}</em>`
+}
 const portrait = (kind: Species) => {
   const top: Record<Species, string> = {
     pyro: 'M9 24 5 6l15 9m9 0L44 5l-5 20',
@@ -20,6 +23,8 @@ const portrait = (kind: Species) => {
     volt: 'M10 23 6 3l14 14m8 0L43 3l-5 20',
     leaf: 'M10 23 5 10q11-1 15 8m9-1q7-10 14-8l-5 14',
     cryo: 'M9 24 5 12l9 3 4-8 7 9 10-13 4 10-1 10',
+    plasma: 'M8 25 1 11l18 8 5-9 5 9 18-8-7 14',
+    solar: 'M8 25 5 12l10 5 3-10 6 7 5-11 5 13 9-7-3 16',
   }
   return `<svg aria-hidden="true" viewBox="0 0 48 44" fill="none"><path d="${top[kind]}" fill="currentColor" stroke="#102739" stroke-width="2.2" stroke-linejoin="round"/><path d="M6 27c0-8 7-13 18-13s18 5 18 13-7 13-18 13S6 35 6 27Z" fill="currentColor" stroke="#102739" stroke-width="2.2"/><path d="M14 28c0-3 2.1-5 4.2-5s3.8 2 3.8 5-1.5 5-3.8 5-4.2-2-4.2-5Zm12 0c0-3 1.5-5 3.8-5s4.2 2 4.2 5-2 5-4.2 5-3.8-2-3.8-5Z" fill="#102739"/><path d="M16.7 26h.1m11.9 0h.1" stroke="#fff8d7" stroke-linecap="round" stroke-width="2.5"/><path d="M22 34q2 2 4 0" stroke="#102739" stroke-linecap="round" stroke-width="1.5"/></svg>`
 }
@@ -38,14 +43,12 @@ app.innerHTML = `
     <div id="toast" role="status"></div>
     <div id="catch-notice" role="status" hidden></div>
     <footer class="hud-bottom">
-      <div class="readouts">
-        <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp">100</strong></div><div class="health-track"><i id="health-fill"></i></div></div></div>
-        <div class="spheres">${sphere}<div><div class="metric"><span>CAPTURE SPHERES</span><strong id="spheres">5</strong></div><div class="pips" id="pips"></div></div></div>
-      </div>
+      <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp">100</strong></div><div class="health-track"><i id="health-fill"></i></div><small class="capture-label">AUTO-CATCH ON DEFEAT</small></div></div>
       <div class="party">
         <div class="party-line"><span>◈ &nbsp; MONSTER-PARTY GUN</span><span id="party-count">02 / 04 LINKED</span></div>
         <div id="slots" class="slots"></div>
-        <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>LMB</kbd> Fire</span><span><kbd>E</kbd> Capture</span><span><kbd>1–4</kbd> Switch</span><span><kbd>Q</kbd> Ability</span></div>
+        <div class="cycle"><span>AUTO-CYCLE</span><div class="cycle-track" aria-hidden="true"><i id="cycle-fill"></i></div></div>
+        <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>LMB</kbd> Fire</span><span><kbd>1–4</kbd> / <kbd>Scroll</kbd> Switch</span><span><kbd>Q</kbd> Ability</span></div>
       </div>
       <div class="ability" id="ability"><div class="ability-symbol" id="ability-icon"></div><div><span class="ability-label"><kbd>Q</kbd> <span id="ability-slot">SLOT 1</span> ABILITY</span><strong id="ability-name"></strong><div class="ability-status" id="ability-status"></div><div class="ability-track"><i id="ability-fill"></i></div></div></div>
     </footer>
@@ -57,15 +60,15 @@ app.innerHTML = `
       <div class="intro">
         <div class="overline"><i></i> WILDSPARK RESERVE &nbsp; / &nbsp; FIELD OPS</div>
         <h1 id="headline">MONSTER<br><em>SHOOTER</em><span>.</span></h1>
-        <p id="description">Catch wild monsters and load them into your gun. Clear four waves to secure the Glimmerfields.</p>
+        <p id="description">Focus on firing: wild monsters can join your blaster automatically when defeated. Clear four waves to secure the Glimmerfields.</p>
         <button class="deploy" id="deploy"><span id="deploy-label">Enter the reserve</span>${arrow}</button>
         <div class="desktop-note" id="desktop-note">DESKTOP PLAY &nbsp; / &nbsp; KEYBOARD + MOUSE</div>
       </div>
       <aside class="field-card" aria-label="Field guide">
         <div class="field-header"><span>FIELD GUIDE</span><b>3 STEPS</b></div>
         <div class="brief"><div>${target}</div><section><strong>Read the wild</strong><p>Match ammo to weaknesses. Move when an attack warning appears.</p></section></div>
-        <div class="brief"><div>${capture}</div><section><strong>Make the catch</strong><p>Throw a sphere with <kbd>E</kbd> or right-click. Low HP improves your odds.</p></section></div>
-        <div class="brief"><div>${icon('m12 2-9 12h8l1 8 9-12h-8l-1-8Z', 19)}</div><section><strong>Switch your crew</strong><p><kbd>1–4</kbd> swaps monsters. <kbd>Q</kbd> uses the active ability.</p></section></div>
+        <div class="brief"><div>${capture}</div><section><strong>Catch on defeat</strong><p>Defeated monsters have a chance to join. Duplicates level up your crew; stronger rarities are harder to catch.</p></section></div>
+        <div class="brief"><div>${icon('m12 2-9 12h8l1 8 9-12h-8l-1-8Z', 19)}</div><section><strong>Cycle your crew</strong><p>Your active monster cycles automatically. <kbd>1–4</kbd> or scroll to switch early; <kbd>Q</kbd> activates its ability.</p></section></div>
         <section class="field-settings" aria-label="Audio and controls">
           <div class="field-header"><span>AUDIO &amp; CONTROLS</span><button class="sound-toggle" id="menu-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M"></button></div>
           <label for="volume">SFX volume <output id="volume-value" for="volume"></output></label>
@@ -172,18 +175,20 @@ function drawHud() {
   catchNotice.hidden = !showNotice || game.pendingCatch !== null
   if (showNotice) {
     catchNotice.dataset.tone = notice.tone
+    catchNotice.dataset.rarity = notice.rarity
     set('catch-notice', notice.text)
   }
   const newSlot = showNotice ? notice.slot : undefined
-  const key = game.party.join('/') + ':' + game.active + ':' + newSlot
+  const key = game.party.map(member => member ? `${member.species}:${member.level}` : '').join('/') + ':' + game.active + ':' + newSlot
   if (key !== renderedParty) {
     renderedParty = key
-    el('slots').innerHTML = game.party.map((species, index) => {
+    el('slots').innerHTML = game.party.map((member, index) => {
       const live = index === game.active
-      if (!species) return `<button type="button" class="slot empty" data-slot="${index}" aria-label="Slot ${index + 1}: empty"><span class="slot-num">${index + 1}</span><span class="portrait empty-portrait">+</span><span class="slot-copy"><strong>Empty link</strong><small>Catch to fill</small></span></button>`
+      if (!member) return `<button type="button" class="slot empty" data-slot="${index}" aria-label="Slot ${index + 1}: empty"><span class="slot-num">${index + 1}</span><span class="portrait empty-portrait">+</span><span class="slot-copy"><strong>Empty link</strong><small>Catch to fill</small></span></button>`
+      const { species, level } = member
       const m = roster[species]
       const status = [live ? 'ACTIVE' : '', newSlot === index ? 'NEW' : ''].filter(Boolean).join(' · ')
-      return `<button type="button" class="slot ${live ? 'selected' : ''} ${newSlot === index ? 'new-link' : ''}" data-slot="${index}" aria-pressed="${live}" style="--element:${m.color}"><span class="slot-num">${index + 1}</span>${status ? `<span class="slot-flag">${status}</span>` : ''}<span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small><b>${m.element}</b> · ${m.ammo}</small></span></button>`
+      return `<button type="button" class="slot ${live ? 'selected' : ''} ${newSlot === index ? 'new-link' : ''}" data-slot="${index}" aria-pressed="${live}" title="${m.name} · ${m.element} · ${m.ammo}" style="--element:${m.color}"><span class="slot-num">${index + 1} · Lv.${level}</span>${status ? `<span class="slot-flag">${status}</span>` : ''}<span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small>${rarityBadge(species)} · ${m.ammo}</small></span></button>`
     }).join('')
     set('party-count', `${String(game.party.filter(Boolean).length).padStart(2, '0')} / 04 LINKED`)
     el('ability').style.setProperty('--element', roster[game.species].color)
@@ -197,7 +202,7 @@ function drawHud() {
   set('hp', String(Math.ceil(game.hp)))
   el('health-fill').style.width = game.hp + '%'
   el('hp').closest('.health')!.classList.toggle('critical', game.hp <= 30)
-  set('spheres', String(game.spheres))
+  el('cycle-fill').style.width = 100 * game.cycleProgress + '%'
   set('score', String(game.score).padStart(4, '0'))
   set('caught', String(game.caught).padStart(2, '0'))
   set('wave', `${String(game.wave).padStart(2, '0')} / ${String(waves.length).padStart(2, '0')}`)
@@ -210,20 +215,18 @@ function drawHud() {
   const rest = game.breakSeconds
   el('wave-break').hidden = !rest
   if (rest) set('wave-break', `NEXT WAVE IN ${rest}s`)
-  if (el('pips').dataset.count !== String(game.spheres)) {
-    el('pips').dataset.count = String(game.spheres)
-    el('pips').innerHTML = Array.from({ length: 5 }, (_, i) => `<i class="${i < game.spheres ? 'filled' : ''}"></i>`).join('')
-  }
   const remaining = game.cooldowns[game.active]
   set('ability-status', remaining ? `RECHARGING · ${Math.ceil(remaining)}s` : '●  READY')
   el('ability-fill').style.width = 100 * (1 - remaining / roster[game.species].cooldown) + '%'
   if (game.pendingCatch && !swap.open) {
     releaseAim()
-    set('swap-title', `Caught ${roster[game.pendingCatch].name}!`)
-    el('swap-options').innerHTML = game.party.map((species, index) => {
-      if (!species) return ''
+    const species = game.pendingCatch
+    el('swap-title').innerHTML = `Caught ${roster[species].name} Lv.1! ${rarityBadge(species)}`
+    el('swap-options').innerHTML = game.party.map((member, index) => {
+      if (!member) return ''
+      const { species, level } = member
       const m = roster[species]
-      return `<button type="button" class="slot" data-slot="${index}" style="--element:${m.color}" aria-label="Replace ${m.name} in slot ${index + 1}"><span class="slot-num">${index + 1}</span><span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small>${index === game.active ? 'Active slot' : m.element}</small></span></button>`
+      return `<button type="button" class="slot" data-slot="${index}" style="--element:${m.color}" aria-label="Replace ${m.name} level ${level} in slot ${index + 1}"><span class="slot-num">${index + 1} · Lv.${level}</span><span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small>${rarityBadge(species)} · ${index === game.active ? 'Active slot' : m.element}</small></span></button>`
     }).join('')
     swap.showModal()
   }
@@ -261,11 +264,11 @@ function pause(mode: 'paused' | 'end', announce = true) {
   deploy.disabled = false
   if (mode === 'end') {
     el('headline').innerHTML = won ? 'RESERVE<br><em>SECURED</em><span>.</span>' : 'SUIT<br><em>OFFLINE</em><span>.</span>'
-    set('description', `${won ? 'Apex encounter cleared' : `Reached wave ${game.wave} of ${waves.length}`} · ${game.caught} caught · ${game.score} score.`)
+    set('description', `${won ? 'Apex encounter cleared' : `Reached wave ${game.wave} of ${waves.length}`} · ${game.caught} caught · ${game.score} score.${won && game.catchNotice ? ` ${game.catchNotice.text}` : ''}`)
     set('deploy-label', 'Start a new run')
   } else {
     el('headline').innerHTML = 'FIELD OPS<br><em>PAUSED</em><span>.</span>'
-    set('description', 'Your squad is on standby. Click Resume to return to the Glimmerfields.')
+    set('description', 'Resume to keep firing. Your crew auto-cycles and defeated monsters have a chance to join.')
     set('deploy-label', 'Resume expedition')
   }
   if (document.hasFocus()) deploy.focus({ preventScroll: true })
@@ -339,10 +342,10 @@ if (game!) {
   }
 
   const finishSwap = (replacement?: number, resume = true) => {
-    game.resolveCatch(replacement)
-    if (game.pendingCatch) return
+    if (!game.resolveCatch(replacement)) return
     swap.close()
     if (game.result) return
+    if (game.pendingCatch) { drawHud(); return }
     if (resume) {
       game.running = false
       requestAim()
@@ -376,12 +379,10 @@ if (game!) {
     const button = (event.target as Element).closest<HTMLElement>('[data-slot]')
     if (game.playing && button) { select(Number(button.dataset.slot)); button.blur() }
   })
-  canvas.addEventListener('contextmenu', event => event.preventDefault())
   const updateFiring = () => { game.firing = game.keys.has('KeyF') || mouseFiring }
   canvas.addEventListener('mousedown', event => {
     if (!game.playing) return
-    if (event.button === 2) game.capture()
-    else if (event.button === 0 && aimMode === 'locked') {
+    if (event.button === 0 && aimMode === 'locked') {
       mouseFiring = true
       updateFiring()
       game.fire()
@@ -442,12 +443,11 @@ if (game!) {
     if (!game.playing) return
     if ((code === 'Space' || code === 'Enter') && event.target instanceof Element &&
       event.target.closest('button, input, [role="button"], [role="slider"]')) return
-    if (!/^(Key[WASDEQF]|Space|Arrow(Up|Down|Left|Right)|Digit[1-4])$/.test(code)) return
+    if (!/^(Key[WASDQF]|Space|Arrow(Up|Down|Left|Right)|Digit[1-4])$/.test(code)) return
     event.preventDefault()
     if (event.repeat) return
     game.keys.add(code)
     if (code === 'Space') game.jump()
-    else if (code === 'KeyE') game.capture()
     else if (code === 'KeyQ') game.ability()
     else if (code === 'KeyF') { updateFiring(); game.fire() }
     else if (code.startsWith('Digit')) select(Number(code.at(-1)) - 1)

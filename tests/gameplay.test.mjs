@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { Group, PerspectiveCamera, Vector3 } from 'three'
+import { createServer } from 'vite'
+import { addCatch, startingParty } from '../src/roster.ts'
+
+let server, Game
+before(async () => {
+  server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null } })
+  Game = (await server.ssrLoadModule('/src/game.ts')).Game
+})
+after(async () => server?.close())
+
+function gameWith(...monsters) {
+  const game = Object.assign(Object.create(Game.prototype), {
+    party: startingParty(), active: 0, running: true, pendingCatches: [], monsters, shots: [],
+    time: 0, wave: 1, inWave: 0, score: 0, caught: 0, hp: 100, firing: false,
+    cooldowns: [0, 0, 0, 0], keys: new Set(), sound() {}, burst() {}, message() {}, tintGun() {}, removeWild() {},
+  })
+  return game
+}
+
+function wild(species, hp) { return { species, hp, x: 0, z: 0, group: new Group() } }
+
+test('only a defeat rolls once for capture, and a duplicate levels the linked monster', t => {
+  const target = wild('pyro', 20)
+  const game = gameWith(target)
+  const roll = t.mock.method(Math, 'random', () => .59)
+  game.damage(target, 10)
+  assert.equal(roll.mock.callCount(), 0)
+  game.damage(target, 10)
+  game.damage(target, 10)
+  assert.equal(roll.mock.callCount(), 1)
+  assert.equal(game.party[0].level, 2)
+  assert.equal(game.pendingCatch, null)
+  assert.equal(game.caught, 1)
+  assert.match(game.catchNotice.text, /leveled up to Lv\.2/)
+  assert.equal(game.inWave, 1)
+})
+
+test('a failed roll still clears the monster and awards defeat points', t => {
+  t.mock.method(Math, 'random', () => .35)
+  const target = wild('plasma', 20)
+  const game = gameWith(target)
+  game.damage(target, 20)
+  assert.equal(game.caught, 0)
+  assert.equal(game.score, 100)
+  assert.equal(game.inWave, 1)
+  assert.equal(game.monsters.length, 0)
+  assert.match(game.catchNotice.text, /escaped capture/)
+})
+
+test('a new catch with a full party waits for a valid replacement or release', t => {
+  t.mock.method(Math, 'random', () => .1)
+  const first = wild('plasma', 20), second = wild('solar', 20)
+  const game = gameWith(first, second)
+  addCatch(game.party, 'leaf')
+  addCatch(game.party, 'cryo')
+  game.damage(first, 20)
+  game.damage(second, 20)
+  assert.equal(game.playing, false)
+  assert.equal(game.pendingCatch, 'plasma')
+  assert.equal(game.resolveCatch(9), undefined)
+  assert.equal(game.pendingCatch, 'plasma')
+  assert.equal(game.resolveCatch(3), true)
+  assert.deepEqual(game.party[3], { species: 'plasma', level: 1 })
+  assert.equal(game.pendingCatch, 'solar')
+  assert.equal(game.resolveCatch(), true)
+  assert.equal(game.playing, true)
+  assert.equal(game.party.some(member => member.species === 'solar'), false)
+})
+
+test('the firing slot level scales both launched ammo and ability damage', t => {
+  const target = wild('leaf', 64)
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  game.vec = new Vector3()
+  game.gun = { muzzle: new Group() }
+  game.flash = { material: { color: { set() {} } } }
+  game.yaw = game.pitch = game.nextFire = 0
+  const projectile = t.mock.method(game, 'projectile', () => {})
+  const damage = t.mock.method(game, 'damage', () => {})
+  addCatch(game.party, 'pyro')
+  game.fire()
+  game.ability()
+  assert.equal(projectile.mock.calls[0].arguments[7], 13 * 1.2)
+  assert.equal(damage.mock.calls[0].arguments[1], 35 * 1.2)
+  assert.equal(target.burnDamage, 5.5 * 1.2)
+})

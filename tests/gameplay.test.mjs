@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { Group, PerspectiveCamera, Vector3 } from 'three'
+import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createServer } from 'vite'
 import { addCatch, startingParty } from '../src/roster.ts'
 
@@ -21,6 +21,30 @@ function gameWith(...monsters) {
 }
 
 function wild(species, hp) { return { species, hp, x: 0, z: 0, group: new Group() } }
+
+test('a Novaray volley hits at its usual range, but strafing dodges it', () => {
+  function engage(strafe) {
+    const target = Object.assign(wild('plasma', 94), { aggro: true, attack: 0, windup: 0, phase: 0, aim: new Vector3() })
+    const game = gameWith(target)
+    game.camera = new PerspectiveCamera()
+    game.camera.position.set(9, 2.04, 0)
+    game.vec = new Vector3()
+    game.scene = new Scene()
+    game.shotMaterials = new Map()
+    game.nextWindup = 0
+    game.feedback = () => {}
+    game.updateWildAttack(target, 9, 0, 9, .05)
+    game.updateWildAttack(target, 9, 0, 9, target.windup)
+    assert.equal(game.shots.length, 2)
+    for (let frame = 0; frame < 20; frame++) {
+      if (strafe) game.camera.position.z += 6.4 * .05
+      game.updateShots(.05)
+    }
+    return game.hp
+  }
+  assert.ok(engage(false) < 100, 'at least one bolt hits a stationary player nine units away')
+  assert.equal(engage(true), 100)
+})
 
 test('only a defeat rolls once for capture, and a duplicate levels the linked monster', t => {
   const target = wild('pyro', 20)

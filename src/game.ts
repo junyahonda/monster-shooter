@@ -578,7 +578,7 @@ export class Game {
         const pos = new T.Vector3(m.x, height(m.x, m.z) + (m.apex ? 1.8 : 1.34), m.z)
         const direction = m.aim.clone().sub(pos).normalize()
         const spread = m.apex ? [-.28, 0, .28] : m.species === 'solar' ? [-.17, 0, .17]
-          : m.species === 'plasma' ? [-.09, .09] : m.species === 'aqua' ? [0, .18] : [0]
+          : m.species === 'plasma' ? [0, .09] : m.species === 'aqua' ? [0, .18] : [0]
         for (const offset of spread) {
           const velocity = direction.clone().applyAxisAngle(worldUp, offset).multiplyScalar(attack.speed)
           this.projectile('enemy', pos, velocity, roster[m.species].color, m.apex ? .25 : .17, 3.1, undefined, attack.damage)

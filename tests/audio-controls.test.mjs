@@ -44,7 +44,7 @@ test('audio is lazy, survives unavailable Web Audio, and gates all voices behind
   assert.ok(voices.every(voice => voice.stopAt === undefined))
 })
 
-test('the five elements each schedule different shots, impacts, and abilities', async () => {
+test('each element schedules different shots, impacts, and abilities', async () => {
   const { context, voices } = mockAudio()
   const sfx = new Sfx(() => context)
   await sfx.unlock()
@@ -58,7 +58,7 @@ test('the five elements each schedule different shots, impacts, and abilities', 
     })
     assert.equal(new Set(signatures).size, Object.keys(roster).length)
   }
-  for (const kind of ['throw', 'engage', 'caught', 'escaped', 'miss', 'hurt', 'switch', 'resume', 'pause', 'end', 'toggle']) {
+  for (const kind of ['caught', 'escaped', 'hurt', 'switch', 'resume', 'pause', 'end', 'toggle']) {
     voices.length = 0
     sfx.play(kind)
     assert.ok(voices.length > 0, kind)

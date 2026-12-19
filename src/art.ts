@@ -410,10 +410,12 @@ export function makeCreature(species: Species): CreatureRig {
     volt: ['#ecc442', '#fff3a0', '#af7653'],
     leaf: ['#75bf64', '#daf09c', '#437d5d'],
     cryo: ['#9e86e0', '#e1d3ff', '#6256ab'],
+    plasma: ['#8858b9', '#f6b0ff', '#453474'],
+    solar: ['#e8953d', '#fff1a8', '#a84d34'],
   }
   const [base, light, dark] = palette[species]
 
-  // Ground status / catchable indicator ring
+  // Ground status ring
   const statusMat = new T.MeshBasicMaterial({
     color: '#ffd878',
     transparent: true,
@@ -478,6 +480,14 @@ export function makeCreature(species: Species): CreatureRig {
       shape(head, crystal, light, .39 * sign, .44, -.26, .20, .6, .21).rotation.z = -.32 * sign
       // Angular shoulder crystal shards for distinct silhouette
       shape(body, crystal, '#c8efff', .56 * sign, 1.02, -.16, .16, .34, .16).rotation.z = -.52 * sign
+    } else if (species === 'plasma') {
+      shape(head, crystal, dark, .6 * sign, .15, -.07, .19, .68, .39).rotation.z = -1.11 * sign
+      shape(body, crystal, light, .69 * sign, .86, -.35, .22, .79, .37).rotation.z = -1.22 * sign
+    } else if (species === 'solar') {
+      shape(head, cone, light, .37 * sign, .4, -.18, .16, .64, .16).rotation.z = -.42 * sign
+      for (let i = 0; i < 3; i++) {
+        shape(body, crystal, i === 1 ? light : base, (.66 + .11 * i) * sign, 1.1 - .21 * i, -.35, .155, .64, .22).rotation.z = (-.7 - .3 * i) * sign
+      }
     } else {
       shape(head, round, dark, .38 * sign, .48, -.12, .26, .45, .16).rotation.z = -.58 * sign
     }
@@ -511,6 +521,16 @@ export function makeCreature(species: Species): CreatureRig {
   }
   if (species === 'cryo') {
     shape(accent, crystal, glowPaint('#dff8ff', .65), 0, .58, .06, .2, .48, .2)
+  }
+  if (species === 'plasma') {
+    shape(accent, crystal, glowPaint(light, .8), 0, .36, .38, .15, .3, .11)
+  }
+  if (species === 'solar') {
+    shape(accent, sphere, glowPaint(light, .8), 0, .65, 0, .17, .17, .17)
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3
+      shape(accent, crystal, light, Math.sin(a) * .28, .65 + Math.cos(a) * .28, 0, .07, .23, .09).rotation.z = -a
+    }
   }
 
   // Articulated tail

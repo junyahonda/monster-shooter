@@ -171,6 +171,7 @@ function drawHud() {
     set('ability-name', roster[game.species].ability)
     const world = el('world')
     world.style.setProperty('--element', roster[game.species].color)
+    hud.style.setProperty('--element', roster[game.species].color)
   }
   set('hp', String(Math.ceil(game.hp)))
   el('health-fill').style.width = game.hp + '%'

@@ -9,6 +9,8 @@ const box = new T.BoxGeometry(1, 1, 1)
 const cone = new T.ConeGeometry(1, 1, 6)
 const prism = new T.CylinderGeometry(.72, 1, 1, 8)
 const crystal = new T.OctahedronGeometry(1)
+const statusRingGeo = new T.RingGeometry(.76, .94, 24)
+statusRingGeo.rotateX(-Math.PI / 2)
 const materials = new Map<T.ColorRepresentation, T.MeshStandardMaterial>()
 
 export function paint(color: T.ColorRepresentation) {
@@ -18,6 +20,16 @@ export function paint(color: T.ColorRepresentation) {
     materials.set(color, material)
   }
   return material
+}
+
+function glowPaint(color: T.ColorRepresentation, intensity = .55) {
+  return new T.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: intensity,
+    flatShading: true,
+    roughness: .35,
+  })
 }
 
 function shape(parent: T.Object3D, geometry: T.BufferGeometry, color: T.ColorRepresentation | T.Material,
@@ -36,23 +48,56 @@ export function height(x: number, z: number) {
   return hills * (1.45 + 1.4 * Math.sin(x * .13) * Math.cos(z * .18) + .65 * Math.sin(z * .28 + x * .11))
 }
 
-export function makeArena(scene: T.Scene) {
-  scene.fog = new T.Fog('#a0e0dd', 35, 102)
-  const sky = new T.Mesh(new T.SphereGeometry(130, 24, 14), new T.ShaderMaterial({
-    side: T.BackSide, depthWrite: false,
+export type ArenaHandle = {
+  update: (time: number) => void
+}
+
+export function makeArena(scene: T.Scene): ArenaHandle {
+  scene.fog = new T.Fog('#a6e1dc', 38, 118)
+  const sunDir = new T.Vector3(-19, 35, 14).normalize()
+  const sky = new T.Mesh(new T.SphereGeometry(142, 28, 16), new T.ShaderMaterial({
+    side: T.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uSunDir: { value: sunDir },
+    },
     vertexShader: 'varying vec3 v; void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: 'varying vec3 v; void main(){float h=max(normalize(v).y,0.); gl_FragColor=vec4(mix(vec3(.73,.94,.89),vec3(.19,.64,.83),smoothstep(0.,.68,h)),1.);}',
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 v;
+      void main() {
+        vec3 d = normalize(v);
+        float h = clamp(d.y, 0.0, 1.0);
+        vec3 horizon = vec3(0.84, 0.96, 0.90);
+        vec3 mid = vec3(0.35, 0.77, 0.87);
+        vec3 zenith = vec3(0.13, 0.48, 0.73);
+        vec3 col = mix(horizon, mid, smoothstep(0.0, 0.28, h));
+        col = mix(col, zenith, smoothstep(0.24, 0.82, h));
+        float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
+        float sunHalo = pow(sunDot, 12.0) * 0.34;
+        float sunDisc = smoothstep(0.9965, 0.999, sunDot) * 0.85;
+        float horizonWarm = (1.0 - smoothstep(0.0, 0.22, h)) * pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0), 3.0) * 0.22;
+        col += vec3(1.0, 0.92, 0.72) * (sunHalo + sunDisc + horizonWarm);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
   }))
   scene.add(sky)
-  scene.add(new T.HemisphereLight('#fff7d8', '#408a92', 2.05))
-  const sun = new T.DirectionalLight('#fff0cf', 2.05)
+
+  scene.add(new T.HemisphereLight('#fff8dc', '#3d8690', 1.95))
+  const sun = new T.DirectionalLight('#ffefc8', 2.2)
   sun.position.set(-19, 35, 14)
   sun.castShadow = true
-  Object.assign(sun.shadow.camera, { left: -35, right: 35, top: 35, bottom: -35, near: 1, far: 89 })
-  sun.shadow.mapSize.set(1024, 1024)
-  sun.shadow.normalBias = .045
-  sun.shadow.bias = -.0004
+  Object.assign(sun.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, near: 1, far: 92 })
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.normalBias = .04
+  sun.shadow.bias = -.00035
   scene.add(sun)
+
+  // Subtle cool rim/fill light from opposite side for readable silhouettes
+  const rim = new T.DirectionalLight('#9be5f2', .58)
+  rim.position.set(24, 16, -22)
+  scene.add(rim)
 
   let seed = 313
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
@@ -61,10 +106,27 @@ export function makeArena(scene: T.Scene) {
   for (let i = 0; i < v.count; i++) v.setY(i, height(v.getX(i), v.getZ(i)))
   const colors: number[] = []
   const color = new T.Color()
+  const tmpColor = new T.Color()
   for (let i = 0; i < v.count; i += 3) {
-    const x = v.getX(i), z = v.getZ(i)
-    const trail = Math.abs(x - 3.2 * Math.sin((z - 4) * .16)) < 1.7 + rand() * .65
-    color.set(trail ? '#d0c991' : '#79ae63').multiplyScalar(.88 + rand() * .23)
+    const x = (v.getX(i) + v.getX(i + 1) + v.getX(i + 2)) / 3
+    const y = (v.getY(i) + v.getY(i + 1) + v.getY(i + 2)) / 3
+    const z = (v.getZ(i) + v.getZ(i + 1) + v.getZ(i + 2)) / 3
+    const trailDist = Math.abs(x - 3.2 * Math.sin((z - 4) * .16))
+    const trail = trailDist < 1.65 + rand() * .55
+    const shoulder = !trail && trailDist < 2.65 + rand() * .45
+    const eastWestPath = Math.abs(z + 6.5 - Math.sin(x * .14) * 1.6) < 1.2 && Math.abs(x) < 22
+    if (trail || eastWestPath) {
+      color.set('#d7ce96')
+    } else if (shoulder) {
+      color.set('#a8bd7a')
+    } else {
+      color.set('#7db364')
+      // Richer emerald on outer hills, sunnier meadow in the central basin
+      const hillFactor = T.MathUtils.clamp(y / 3.2, 0, 1)
+      tmpColor.set('#59985a')
+      color.lerp(tmpColor, hillFactor * .45)
+    }
+    color.multiplyScalar(.9 + rand() * .18)
     for (let j = 0; j < 3; j++) colors.push(color.r, color.g, color.b)
   }
   terrain.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
@@ -73,49 +135,136 @@ export function makeArena(scene: T.Scene) {
   ground.receiveShadow = true
   scene.add(ground)
 
+  // Inner ridge crags
   for (let i = 0; i < 35; i++) {
-    const a = i * Math.PI * 2 / 35, r = 37 + rand() * 15
+    const a = i * Math.PI * 2 / 35, r = 38 + rand() * 14
     const x = Math.cos(a) * r, z = Math.sin(a) * r
-    const crag = shape(scene, rock, i % 2 ? '#5b9699' : '#78aaa0', x, 3.3, z, 3 + rand() * 6, 3 + rand() * 12, 4 + rand() * 5)
+    const h = 4 + rand() * 12
+    const crag = shape(scene, rock, i % 3 === 0 ? '#528c92' : i % 3 === 1 ? '#6ca19d' : '#7cb0a2', x, 3.2, z, 3.2 + rand() * 5.8, h, 4 + rand() * 5)
     crag.rotation.y = rand() * 6
+    crag.castShadow = false
   }
 
+  // Distant outer mountain silhouettes for horizon parallax depth
+  for (let i = 0; i < 24; i++) {
+    const a = (i + .4) * Math.PI * 2 / 24, r = 68 + rand() * 18
+    const x = Math.cos(a) * r, z = Math.sin(a) * r
+    const h = 14 + rand() * 18
+    const peak = shape(scene, cone, i % 2 ? '#6ca8ae' : '#7db7b8', x, h * .42 - 1, z, 11 + rand() * 8, h, 10 + rand() * 7)
+    peak.rotation.y = rand() * 6
+    peak.castShadow = false
+    peak.receiveShadow = false
+    if (h > 22) {
+      const cap = shape(scene, cone, '#d7f3ef', x, h * .82 - 1, z, 4.2, h * .24, 3.9)
+      cap.rotation.y = peak.rotation.y
+      cap.castShadow = false
+      cap.receiveShadow = false
+    }
+  }
+
+  // Trees (avoiding central clearing, trails, and landmark footprints)
+  const landmarkClearances: [number, number, number][] = [
+    [1.5, -23, 7],
+    [-21, -5, 5.5],
+    [21, -9, 5.5],
+    [0, 15.5, 6],
+  ]
   for (let i = 0; i < 72; i++) {
     const x = (rand() - .5) * 80, z = (rand() - .5) * 80
-    if (Math.hypot(x, z + 3) < 14 || Math.abs(x) < 4 && z > -29) continue
+    if (Math.hypot(x, z + 3) < 14 || (Math.abs(x) < 4 && z > -29)) continue
+    if (landmarkClearances.some(([lx, lz, lr]) => Math.hypot(x - lx, z - lz) < lr)) continue
     const y = height(x, z), s = .65 + rand() * 1.25
-    const trunk = shape(scene, prism, '#92724e', x, y + 1.02 * s, z, .23 * s, 2.1 * s, .23 * s)
+    const trunk = shape(scene, prism, '#8d6d49', x, y + 1.02 * s, z, .23 * s, 2.1 * s, .23 * s)
     trunk.rotation.z = .14
     for (let j = 0; j < 3; j++) {
-      const branch = shape(scene, cone, ['#3c9877', '#50a881', '#80b878'][j], x - .13 * j, y + (1.95 + j * .64) * s, z, (1.44 - j * .23) * s, (1.83 - j * .14) * s, (1.4 - j * .23) * s)
+      const branch = shape(scene, cone, ['#379373', '#4ca67e', '#7fb977'][j], x - .13 * j, y + (1.95 + j * .64) * s, z, (1.44 - j * .23) * s, (1.83 - j * .14) * s, (1.4 - j * .23) * s)
       branch.rotation.y = i + j * .42
     }
   }
 
+  // Crystal clusters
+  const crystalGlow = glowPaint('#78ebf5', .42)
   for (const [x, z, s] of [[-5, 1, .6], [7, -2, .9], [-9, -11, 1.4], [11, -14, 1.5], [-17, -3, 1.8], [4.6, 8, .5], [16, -6, 1.2], [-11, 5, 1]]) {
     const y = height(x, z)
-    shape(scene, rock, '#6d8790', x, y + .25 * s, z, 1.05 * s, .55 * s, .85 * s)
+    shape(scene, rock, '#66818a', x, y + .25 * s, z, 1.05 * s, .55 * s, .85 * s)
     for (let j = -1; j < 2; j++) {
-      const gem = shape(scene, crystal, j === 0 ? '#67deeb' : '#41b4d0', x + j * .45 * s, y + .62 * s, z + j * .16, .32 * s, (1.25 - Math.abs(j) * .48) * s, .34 * s)
+      const gem = shape(scene, crystal, j === 0 ? crystalGlow : '#41b4d0', x + j * .45 * s, y + .62 * s, z + j * .16, .32 * s, (1.25 - Math.abs(j) * .48) * s, .34 * s)
       gem.rotation.set(.16, .65, j * -.34)
     }
   }
 
+  // Landmark 1 (North): Sanctuary Gate with animated levitating crystal & halo
   const marker = new T.Group()
   marker.position.set(1.5, height(1.5, -23), -23)
   marker.rotation.y = -.12
   scene.add(marker)
-  shape(marker, prism, '#709e90', 0, .32, 0, 5.5, .7, 3.6)
-  shape(marker, prism, '#c4b8a0', 0, .78, 0, 4.3, .28, 2.65)
+  shape(marker, prism, '#6b988c', 0, .32, 0, 5.5, .7, 3.6)
+  shape(marker, prism, '#cabda5', 0, .78, 0, 4.3, .28, 2.65)
+  const gateGlowMat = glowPaint('#b7f4f8', .75)
+  const gateGoldMat = glowPaint('#f5d07a', .32)
   for (const x of [-3.1, 3.1]) {
-    shape(marker, prism, '#586e7a', x, 3, 0, .47, 4.7, .65).rotation.z = -.2 * Math.sign(x)
+    shape(marker, prism, '#536a76', x, 3, 0, .47, 4.7, .65).rotation.z = -.2 * Math.sign(x)
     shape(marker, box, '#f5ae68', x * .9, 4.4, .5, .56, .34, .18)
-    shape(marker, crystal, '#72d9dd', x * 1.13, 5.55, 0, .5, 1, .48)
+    shape(marker, crystal, glowPaint('#7ae5eb', .55), x * 1.13, 5.55, 0, .5, 1, .48)
   }
-  const halo = shape(marker, new T.TorusGeometry(2.05, .22, 6, 12), '#f0cb83', 0, 3.7, 0, 1, 1, 1)
-  halo.rotation.z = .26
-  shape(marker, crystal, '#b7edf0', 0, 3.7, 0, .75, 1.4, .65)
+  const gateHalo = shape(marker, new T.TorusGeometry(2.05, .22, 6, 16), gateGoldMat, 0, 3.7, 0, 1, 1, 1)
+  gateHalo.rotation.z = .26
+  const gateCore = shape(marker, crystal, gateGlowMat, 0, 3.7, 0, .78, 1.48, .68)
+  const gateBaseRing = new T.Mesh(new T.RingGeometry(1.4, 1.9, 24).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: '#9cf3f5', transparent: true, opacity: .45 }))
+  gateBaseRing.position.y = .95
+  marker.add(gateBaseRing)
 
+  // Landmark 2 (West): Amber Waystone Cairn
+  const westCairn = new T.Group()
+  westCairn.position.set(-21, height(-21, -5), -5)
+  westCairn.rotation.y = .45
+  scene.add(westCairn)
+  shape(westCairn, prism, '#6f7e82', 0, .35, 0, 3.1, .75, 3.1)
+  shape(westCairn, prism, '#938b7d', 0, .95, 0, 2.1, .55, 2.1)
+  shape(westCairn, prism, '#566873', 0, 2.5, 0, .7, 2.9, .7)
+  const westGem = shape(westCairn, crystal, glowPaint('#ffb45c', .75), 0, 4.8, 0, .62, 1.18, .62)
+  const westRing = shape(westCairn, new T.TorusGeometry(1.32, .12, 6, 16), glowPaint('#ffd878', .35), 0, 4.7, 0, 1, 1, 1)
+  westRing.rotation.x = .95
+
+  // Landmark 3 (East): Frostspire Obelisk Beacon
+  const eastBeacon = new T.Group()
+  eastBeacon.position.set(21, height(21, -9), -9)
+  eastBeacon.rotation.y = -.35
+  scene.add(eastBeacon)
+  shape(eastBeacon, prism, '#5d7b89', 0, .35, 0, 3.2, .75, 3.2)
+  shape(eastBeacon, prism, '#496372', 0, 2.6, 0, .82, 4.1, .82)
+  for (const s of [-1, 1]) {
+    const fin = shape(eastBeacon, crystal, '#70c4db', s * 1.15, 2.2, 0, .36, 1.45, .36)
+    fin.rotation.z = s * -.22
+  }
+  const eastGem = shape(eastBeacon, crystal, glowPaint('#7ff0ff', .8), 0, 5.5, 0, .65, 1.35, .65)
+  const eastRing = shape(eastBeacon, new T.TorusGeometry(1.35, .11, 6, 16), glowPaint('#a8f4ff', .4), 0, 5.4, 0, 1, 1, 1)
+  eastRing.rotation.x = 1.1
+
+  // Landmark 4 (South): Reserve Arrival Pad behind spawn
+  const southPad = new T.Group()
+  southPad.position.set(0, height(0, 15.5), 15.5)
+  scene.add(southPad)
+  shape(southPad, prism, '#7c8f88', 0, .18, 0, 4.4, .36, 4.4)
+  shape(southPad, prism, '#c8bea3', 0, .38, 0, 3.4, .18, 3.4)
+  const lanternMat = glowPaint('#ffe088', .85)
+  for (const [lx, lz] of [[-2.9, -2.1], [2.9, -2.1], [-2.9, 2.1], [2.9, 2.1]]) {
+    shape(southPad, prism, '#4c6270', lx, 1.05, lz, .24, 1.75, .24)
+    shape(southPad, crystal, lanternMat, lx, 2.15, lz, .26, .34, .26)
+  }
+
+  // Subtle perimeter boundary pylons ringing the ±33 playable reserve edge
+  const pylonTipMat = glowPaint('#8de8dc', .5)
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI * 2 / 12 + .18
+    const px = T.MathUtils.clamp(Math.cos(a) * 33.5, -33.5, 33.5)
+    const pz = T.MathUtils.clamp(Math.sin(a) * 33.5, -33.5, 33.5)
+    const py = height(px, pz)
+    shape(scene, prism, '#576f79', px, py + .95, pz, .32, 2.0, .32)
+    shape(scene, crystal, pylonTipMat, px, py + 2.25, pz, .26, .45, .26)
+  }
+
+  // Grass tufts & wildflowers
   const grass = new T.InstancedMesh(cone, paint('#ffffff'), 1380)
   const flowers = new T.InstancedMesh(rock, paint('#ffffff'), 240)
   const obj = new T.Object3D()
@@ -137,16 +286,123 @@ export function makeArena(scene: T.Scene) {
     }
   }
   scene.add(grass, flowers)
-  const cloud = new T.MeshBasicMaterial({ color: '#e9fbec', fog: false })
-  for (const [x, y, z, s] of [[-30, 17, -53, 1.6], [26, 19, -58, 1.8], [2, 22, -78, 2.2], [-57, 24, -38, 2.3], [49, 25, -39, 1.8], [-38, 27, 40, 2], [39, 23, 40, 2]]) {
-    for (let j = -2; j <= 2; j++) {
-      const puff = shape(scene, round, cloud, x + j * s * 1.6, y - Math.abs(j) * .2, z + j * .25, s * 1.8, s * (.72 - .1 * Math.abs(j)), s * .85)
-      puff.castShadow = false
+
+  // Floating Glimmerfields pollen/sparkle motes
+  const moteCount = 90
+  const motePositions = new Float32Array(moteCount * 3)
+  const moteBase: [number, number, number, number][] = []
+  for (let i = 0; i < moteCount; i++) {
+    const x = (rand() - .5) * 58
+    const z = (rand() - .5) * 58
+    const y = height(x, z) + 1.1 + rand() * 5.2
+    const phase = rand() * Math.PI * 2
+    moteBase.push([x, y, z, phase])
+    motePositions[i * 3] = x
+    motePositions[i * 3 + 1] = y
+    motePositions[i * 3 + 2] = z
+  }
+  const moteGeo = new T.BufferGeometry()
+  moteGeo.setAttribute('position', new T.BufferAttribute(motePositions, 3))
+  let moteMap: T.CanvasTexture | null = null
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 32
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      const grad = ctx.createRadialGradient(16, 16, 1, 16, 16, 15)
+      grad.addColorStop(0, 'rgba(255,252,224,1)')
+      grad.addColorStop(.45, 'rgba(255,244,185,.65)')
+      grad.addColorStop(1, 'rgba(255,244,185,0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, 32, 32)
+      moteMap = new T.CanvasTexture(canvas)
     }
+  }
+  const motes = new T.Points(moteGeo, new T.PointsMaterial({
+    color: '#fff7c8',
+    size: .42,
+    map: moteMap,
+    transparent: true,
+    opacity: .78,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+  }))
+  scene.add(motes)
+
+  // Layered drifting clouds (sunlit top puff + softer underbelly)
+  const cloudGroup = new T.Group()
+  scene.add(cloudGroup)
+  const cloudTop = new T.MeshBasicMaterial({ color: '#f3fdf4', fog: false })
+  const cloudShade = new T.MeshBasicMaterial({ color: '#cde8e2', fog: false })
+  const cloudSpecs: [number, number, number, number][] = [
+    [-30, 17, -53, 1.6], [26, 19, -58, 1.8], [2, 22, -78, 2.2],
+    [-57, 24, -38, 2.3], [49, 25, -39, 1.8], [-38, 27, 40, 2], [39, 23, 40, 2],
+    [-6, 26, 56, 2.1],
+  ]
+  for (const [x, y, z, s] of cloudSpecs) {
+    const c = new T.Group()
+    c.position.set(x, y, z)
+    for (let j = -2; j <= 2; j++) {
+      const puff = shape(c, round, cloudTop, j * s * 1.55, -Math.abs(j) * .18, j * .22, s * 1.8, s * (.72 - .1 * Math.abs(j)), s * .85)
+      puff.castShadow = false
+      puff.receiveShadow = false
+      if (Math.abs(j) <= 1) {
+        const under = shape(c, round, cloudShade, j * s * 1.45, -.38 * s, j * .22, s * 1.55, s * .36, s * .72)
+        under.castShadow = false
+        under.receiveShadow = false
+      }
+    }
+    cloudGroup.add(c)
+  }
+
+  return {
+    update(time: number) {
+      gateCore.position.y = 3.7 + Math.sin(time * 1.6) * .22
+      gateCore.rotation.y = time * .7
+      gateHalo.rotation.z = .26 + Math.sin(time * .85) * .18
+      gateHalo.rotation.y = time * .35
+      gateBaseRing.scale.setScalar(1 + Math.sin(time * 2.2) * .06)
+
+      westGem.position.y = 4.8 + Math.sin(time * 1.9 + 1.2) * .18
+      westGem.rotation.y = -time * .8
+      westRing.rotation.z = time * .65
+
+      eastGem.position.y = 5.5 + Math.sin(time * 1.7 + 2.4) * .2
+      eastGem.rotation.y = time * .85
+      eastRing.rotation.z = -time * .6
+
+      cloudGroup.rotation.y = time * .0065
+
+      const posAttr = moteGeo.attributes.position as T.BufferAttribute
+      for (let i = 0; i < moteCount; i++) {
+        const [bx, by, bz, ph] = moteBase[i]
+        posAttr.setXYZ(
+          i,
+          bx + Math.sin(time * .55 + ph) * .55,
+          by + Math.sin(time * 1.15 + ph * 1.7) * .38,
+          bz + Math.cos(time * .48 + ph) * .55,
+        )
+      }
+      posAttr.needsUpdate = true
+    },
   }
 }
 
-export function makeCreature(species: Species) {
+export type CreatureRig = {
+  group: T.Group
+  body: T.Group
+  head: T.Group
+  leftArm: T.Group
+  rightArm: T.Group
+  leftFoot: T.Group
+  rightFoot: T.Group
+  tail: T.Group
+  accent: T.Group
+  statusRing: T.Mesh
+  statusMat: T.MeshBasicMaterial
+}
+
+export function makeCreature(species: Species): CreatureRig {
   const group = new T.Group()
   const palette = {
     pyro: ['#eb6d3f', '#ffe0a0', '#a84448'],
@@ -156,49 +412,124 @@ export function makeCreature(species: Species) {
     cryo: ['#9e86e0', '#e1d3ff', '#6256ab'],
   }
   const [base, light, dark] = palette[species]
-  shape(group, species === 'cryo' ? round : sphere, base, 0, .7, -.13, .57, .62, .52)
-  shape(group, sphere, light, 0, .63, .27, .38, .40, .27)
-  shape(group, sphere, base, 0, 1.21, .16, .54, .45, .44)
+
+  // Ground status / catchable indicator ring
+  const statusMat = new T.MeshBasicMaterial({
+    color: '#ffd878',
+    transparent: true,
+    opacity: 0,
+    side: T.DoubleSide,
+    depthWrite: false,
+  })
+  const statusRing = new T.Mesh(statusRingGeo, statusMat)
+  statusRing.position.y = .06
+  statusRing.visible = false
+  group.add(statusRing)
+
+  const body = new T.Group()
+  group.add(body)
+
+  // Torso & belly
+  shape(body, species === 'cryo' ? round : sphere, base, 0, .7, -.13, .57, .62, .52)
+  shape(body, sphere, light, 0, .63, .27, .38, .40, .27)
+
+  // Articulated feet
+  const leftFoot = new T.Group()
+  leftFoot.position.set(-.31, .22, .04)
+  shape(leftFoot, sphere, dark, 0, 0, 0, .24, .18, .33)
+  group.add(leftFoot)
+
+  const rightFoot = new T.Group()
+  rightFoot.position.set(.31, .22, .04)
+  shape(rightFoot, sphere, dark, 0, 0, 0, .24, .18, .33)
+  group.add(rightFoot)
+
+  // Articulated arms
+  const leftArm = new T.Group()
+  leftArm.position.set(-.52, .72, .02)
+  shape(leftArm, sphere, base, -.03, -.06, 0, .20, .29, .25).rotation.z = .37
+  body.add(leftArm)
+
+  const rightArm = new T.Group()
+  rightArm.position.set(.52, .72, .02)
+  shape(rightArm, sphere, base, .03, -.06, 0, .20, .29, .25).rotation.z = -.37
+  body.add(rightArm)
+
+  // Articulated head
+  const head = new T.Group()
+  head.position.set(0, 1.21, .16)
+  body.add(head)
+  shape(head, sphere, base, 0, 0, 0, .54, .45, .44)
+
   for (const sign of [-1, 1]) {
-    shape(group, sphere, dark, .31 * sign, .22, .04, .24, .18, .33)
-    shape(group, sphere, base, .54 * sign, .67, .02, .20, .29, .25).rotation.z = -.37 * sign
-    shape(group, sphere, '#fff8dc', .205 * sign, 1.25, .51, .148, .181, .096)
-    shape(group, sphere, '#202b39', .191 * sign, 1.25, .587, .084, .122, .041)
-    shape(group, sphere, '#ffffff', .19 * sign - .021, 1.293, .622, .028, .038, .017)
-    shape(group, sphere, light, .33 * sign, 1.08, .483, .1, .052, .044)
+    shape(head, sphere, '#fff8dc', .205 * sign, .04, .35, .148, .181, .096)
+    shape(head, sphere, '#202b39', .191 * sign, .04, .427, .084, .122, .041)
+    shape(head, sphere, '#ffffff', .19 * sign - .021, .083, .462, .028, .038, .017)
+    shape(head, sphere, species === 'volt' ? glowPaint('#fff278', .6) : light, .33 * sign, -.13, .323, .105, .058, .046)
+
     if (species === 'pyro' || species === 'volt') {
       const tilt = -.29 * sign
-      const l = species === 'volt' ? .83 : .60
-      shape(group, cone, base, .36 * sign, 1.62, .08, .23, l, .22).rotation.z = tilt
-      shape(group, cone, dark, .43 * sign, 1.68, .222, .115, l * .61, .07).rotation.z = tilt
+      const l = species === 'volt' ? .88 : .64
+      shape(head, cone, base, .36 * sign, .41, -.08, .23, l, .22).rotation.z = tilt
+      shape(head, cone, dark, .43 * sign, .47, .062, .115, l * .61, .07).rotation.z = tilt
     } else if (species === 'aqua') {
-      shape(group, crystal, light, .55 * sign, 1.26, .03, .17, .42, .30).rotation.z = -.95 * sign
+      shape(head, crystal, light, .56 * sign, .05, -.13, .18, .45, .30).rotation.z = -.98 * sign
     } else if (species === 'cryo') {
-      shape(group, crystal, light, .39 * sign, 1.65, -.1, .20, .57, .21).rotation.z = -.32 * sign
+      shape(head, crystal, light, .39 * sign, .44, -.26, .20, .6, .21).rotation.z = -.32 * sign
+      // Angular shoulder crystal shards for distinct silhouette
+      shape(body, crystal, '#c8efff', .56 * sign, 1.02, -.16, .16, .34, .16).rotation.z = -.52 * sign
     } else {
-      shape(group, round, dark, .36 * sign, 1.69, .04, .24, .42, .16).rotation.z = -.56 * sign
+      shape(head, round, dark, .38 * sign, .48, -.12, .26, .45, .16).rotation.z = -.58 * sign
     }
   }
-  shape(group, sphere, dark, 0, 1.07, .575, .075, .047, .034)
-  const tail = new T.Group()
-  tail.position.set(0, .72, -.44)
-  group.add(tail)
-  shape(tail, species === 'pyro' ? round : crystal, base, 0, .25, -.34, .3, .37, .53).rotation.x = -.35
-  if (species === 'pyro') shape(tail, cone, light, 0, .65, -.58, .23, .59, .27).rotation.x = -.31
-  if (species === 'volt') {
-    shape(tail, box, light, .12, .55, -.69, .24, .67, .15).rotation.z = -.58
-    shape(tail, box, base, -.04, .94, -.71, .33, .53, .15).rotation.z = .85
+  shape(head, sphere, dark, 0, -.14, .415, .075, .047, .034)
+
+  // Species silhouette accents
+  const accent = new T.Group()
+  head.add(accent)
+
+  if (species === 'pyro') {
+    // Fiery collar tufts
+    for (const sign of [-1, 1]) {
+      shape(body, cone, light, .34 * sign, .94, .22, .14, .26, .12).rotation.z = -.65 * sign
+    }
   }
-  if (species === 'aqua') shape(group, crystal, dark, 0, 1.71, -.05, .14, .37, .42).rotation.x = -.48
+  if (species === 'aqua') {
+    shape(accent, crystal, dark, 0, .52, -.21, .15, .44, .46).rotation.x = -.48
+  }
   if (species === 'leaf') {
+    // Leafy cape collar + blooming crown
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * Math.PI * 2
+      shape(body, cone, dark, Math.cos(a) * .48, .98, Math.sin(a) * .36 - .08, .18, .28, .08).rotation.set(.9, -a, 0)
+    }
     for (let i = 0; i < 5; i++) {
       const a = i / 5 * Math.PI * 2
-      shape(group, sphere, '#fcbf76', Math.cos(a) * .19, 1.67 + Math.sin(a) * .19, .23, .135, .13, .077)
+      shape(accent, sphere, '#fcbf76', Math.cos(a) * .19, .46 + Math.sin(a) * .19, .07, .135, .13, .077)
     }
-    shape(group, sphere, '#a96a57', 0, 1.67, .304, .105, .105, .052)
+    shape(accent, sphere, '#a96a57', 0, .46, .144, .105, .105, .052)
   }
-  if (species === 'cryo') shape(group, crystal, '#d7f5ff', 0, 1.72, .22, .19, .43, .19)
-  return { group, tail }
+  if (species === 'cryo') {
+    shape(accent, crystal, glowPaint('#dff8ff', .65), 0, .58, .06, .2, .48, .2)
+  }
+
+  // Articulated tail
+  const tail = new T.Group()
+  tail.position.set(0, .72, -.44)
+  body.add(tail)
+  shape(tail, species === 'pyro' ? round : crystal, base, 0, .25, -.34, .3, .37, .53).rotation.x = -.35
+  if (species === 'pyro') {
+    shape(tail, cone, glowPaint('#ffcf75', .7), 0, .68, -.58, .25, .64, .28).rotation.x = -.31
+  }
+  if (species === 'aqua') {
+    shape(tail, crystal, light, 0, .38, -.68, .44, .26, .34).rotation.x = .3
+  }
+  if (species === 'volt') {
+    shape(tail, box, glowPaint('#fff39e', .5), .12, .55, -.69, .24, .67, .15).rotation.z = -.58
+    shape(tail, box, base, -.04, .94, -.71, .33, .53, .15).rotation.z = .85
+  }
+
+  return { group, body, head, leftArm, rightArm, leftFoot, rightFoot, tail, accent, statusRing, statusMat }
 }
 
 export function makeGun() {
@@ -228,5 +559,8 @@ export function makeGun() {
   shape(group, box, navy, 0, .17, -.39, .065, .18, .14)
   shape(group, box, core, 0, .264, -.39, .041, .032, .09)
   group.traverse(o => { if (o instanceof T.Mesh) { o.castShadow = false; o.receiveShadow = false } })
-  return { group, core }
+  const muzzle = new T.Group()
+  muzzle.position.set(0, .01, -.68)
+  group.add(muzzle)
+  return { group, core, muzzle }
 }

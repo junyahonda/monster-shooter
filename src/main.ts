@@ -138,7 +138,9 @@ sensitivity.addEventListener('input', () => {
   drawSettings()
 })
 document.addEventListener('keydown', event => {
-  if (event.code !== 'KeyM' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+  if (event.key.toLowerCase() !== 'm' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+  if (event.target instanceof HTMLElement &&
+    (event.target.isContentEditable || event.target.matches('input, textarea, select'))) return
   event.preventDefault()
   toggleMute()
 })

@@ -357,6 +357,8 @@ if (game!) {
       return
     }
     if (!game.running) return
+    if ((code === 'Space' || code === 'Enter') && event.target instanceof Element &&
+      event.target.closest('button, input, [role="button"], [role="slider"]')) return
     if (!/^(Key[WASDEQF]|Space|Arrow(Up|Down|Left|Right)|Digit[1-4])$/.test(code)) return
     event.preventDefault()
     if (event.repeat) return

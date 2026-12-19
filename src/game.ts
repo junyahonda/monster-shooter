@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { ammoHitRadiusSquared, targetDepth } from './aim'
+import { ammoHitRadiusSquared, piercingOrigin, targetDepth } from './aim'
 import { height, makeArena, makeCreature, makeGun } from './art'
 import { addCatch, catchChance, nextSlot, roster, startingParty } from './roster'
 import type { Species } from './roster'
@@ -162,6 +162,11 @@ export class Game {
     const direction = this.camera.getWorldDirection(new T.Vector3())
     const muzzle = this.gun.muzzle.getWorldPosition(new T.Vector3())
     const ray = new T.Ray(this.camera.position, direction)
+    if (species === 'cryo') {
+      const origin = piercingOrigin(ray, muzzle, this.vec)
+      this.projectile('ammo', origin, direction.multiplyScalar(profile.speed), def.color, 1, ammoLife, species)
+      return
+    }
     let depth = profile.speed * ammoLife
     for (const m of this.monsters) {
       if (!m.pending) depth = targetDepth(ray, this.monsterCenter(m, this.vec), depth)

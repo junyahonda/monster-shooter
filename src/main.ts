@@ -36,6 +36,7 @@ app.innerHTML = `
     <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b><svg id="hit-marker" viewBox="0 0 40 40"><path d="m8 8 6 6m12 12 6 6m0-24-6 6M14 26l-6 6"/></svg></div>
     <div id="hurt" aria-hidden="true"></div>
     <div id="toast" role="status"></div>
+    <div id="catch-notice" role="status" hidden></div>
     <footer class="hud-bottom">
       <div class="readouts">
         <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp">100</strong></div><div class="health-track"><i id="health-fill"></i></div></div></div>
@@ -46,7 +47,7 @@ app.innerHTML = `
         <div id="slots" class="slots"></div>
         <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>LMB</kbd> Fire</span><span><kbd>E</kbd> Capture</span><span><kbd>1–4</kbd> Switch</span><span><kbd>Q</kbd> Ability</span></div>
       </div>
-      <div class="ability" id="ability"><div class="ability-symbol" id="ability-icon"></div><div><span class="ability-label"><kbd>Q</kbd> ACTIVE ABILITY</span><strong id="ability-name"></strong><div class="ability-status" id="ability-status"></div><div class="ability-track"><i id="ability-fill"></i></div></div></div>
+      <div class="ability" id="ability"><div class="ability-symbol" id="ability-icon"></div><div><span class="ability-label"><kbd>Q</kbd> <span id="ability-slot">SLOT 1</span> ABILITY</span><strong id="ability-name"></strong><div class="ability-status" id="ability-status"></div><div class="ability-track"><i id="ability-fill"></i></div></div></div>
     </footer>
   </section>
   <section class="screen" id="screen" aria-label="Game menu">
@@ -76,6 +77,13 @@ app.innerHTML = `
     </div>
     <footer class="screen-footer"><span><i></i> ZONE 01 <b>THE GLIMMERFIELDS</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
   </section>
+  <dialog id="swap" aria-labelledby="swap-title" aria-describedby="swap-help">
+    <div class="swap-kicker">◈ &nbsp; CAPTURE COMPLETE · PARTY FULL</div>
+    <h2 id="swap-title"></h2>
+    <p id="swap-help">Choose a slot to replace its monster, or release the new catch. The arena is paused while you decide.</p>
+    <div id="swap-options" class="slots"></div>
+    <button id="release-catch" type="button" autofocus>Release catch <kbd>Esc</kbd></button>
+  </dialog>
 `
 
 function el<T extends HTMLElement = HTMLElement>(id: string) { return document.getElementById(id) as T }
@@ -94,7 +102,9 @@ const audio = new Sfx()
 audio.setLevel(settings.volume, settings.muted)
 let game: Game
 let renderedParty = ''
-let aimMode: 'menu' | 'requesting' | 'locked' | 'drag' = 'menu'
+const swap = el<HTMLDialogElement>('swap')
+let releaseAim: () => void
+let aimMode: 'menu' | 'swap' | 'requesting' | 'locked' | 'drag' = 'menu'
 let lockAttempt = 0
 let pointer: number | undefined
 let dragMoved = false
@@ -156,19 +166,30 @@ function toast(text: string) {
 
 function drawHud() {
   if (!game.running) return
-  const key = game.party.join('/') + ':' + game.active
+  const notice = game.catchNotice
+  const showNotice = notice && notice.until > game.time
+  const catchNotice = el('catch-notice')
+  catchNotice.hidden = !showNotice || game.pendingCatch !== null
+  if (showNotice) {
+    catchNotice.dataset.tone = notice.tone
+    set('catch-notice', notice.text)
+  }
+  const newSlot = showNotice ? notice.slot : undefined
+  const key = game.party.join('/') + ':' + game.active + ':' + newSlot
   if (key !== renderedParty) {
     renderedParty = key
     el('slots').innerHTML = game.party.map((species, index) => {
       const live = index === game.active
       if (!species) return `<button type="button" class="slot empty" data-slot="${index}" aria-label="Slot ${index + 1}: empty"><span class="slot-num">${index + 1}</span><span class="portrait empty-portrait">+</span><span class="slot-copy"><strong>Empty link</strong><small>Catch to fill</small></span></button>`
       const m = roster[species]
-      return `<button type="button" class="slot ${live ? 'selected' : ''}" data-slot="${index}" aria-pressed="${live}" style="--element:${m.color}"><span class="slot-num">${index + 1}</span><span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small><b>${m.element}</b> · ${m.ammo}</small></span></button>`
+      const status = [live ? 'ACTIVE' : '', newSlot === index ? 'NEW' : ''].filter(Boolean).join(' · ')
+      return `<button type="button" class="slot ${live ? 'selected' : ''} ${newSlot === index ? 'new-link' : ''}" data-slot="${index}" aria-pressed="${live}" style="--element:${m.color}"><span class="slot-num">${index + 1}</span>${status ? `<span class="slot-flag">${status}</span>` : ''}<span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small><b>${m.element}</b> · ${m.ammo}</small></span></button>`
     }).join('')
     set('party-count', `${String(game.party.filter(Boolean).length).padStart(2, '0')} / 04 LINKED`)
     el('ability').style.setProperty('--element', roster[game.species].color)
     set('ability-icon', roster[game.species].glyph)
     set('ability-name', roster[game.species].ability)
+    set('ability-slot', `SLOT ${game.active + 1}`)
     const world = el('world')
     world.style.setProperty('--element', roster[game.species].color)
     hud.style.setProperty('--element', roster[game.species].color)
@@ -196,6 +217,16 @@ function drawHud() {
   const remaining = game.cooldowns[game.active]
   set('ability-status', remaining ? `RECHARGING · ${Math.ceil(remaining)}s` : '●  READY')
   el('ability-fill').style.width = 100 * (1 - remaining / roster[game.species].cooldown) + '%'
+  if (game.pendingCatch && !swap.open) {
+    releaseAim()
+    set('swap-title', `Caught ${roster[game.pendingCatch].name}!`)
+    el('swap-options').innerHTML = game.party.map((species, index) => {
+      if (!species) return ''
+      const m = roster[species]
+      return `<button type="button" class="slot" data-slot="${index}" style="--element:${m.color}" aria-label="Replace ${m.name} in slot ${index + 1}"><span class="slot-num">${index + 1}</span><span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small>${index === game.active ? 'Active slot' : m.element}</small></span></button>`
+    }).join('')
+    swap.showModal()
+  }
 }
 
 function clearPointer() {
@@ -286,8 +317,8 @@ if (game!) {
     if (aimMode === 'requesting' && attempt === lockAttempt) start('drag')
   }
 
-  deploy.addEventListener('click', () => {
-    if (aimMode !== 'menu') return
+  const requestAim = () => {
+    if (aimMode !== 'menu' && aimMode !== 'swap') return
     aimMode = 'requesting'
     const attempt = ++lockAttempt
     deploy.disabled = true
@@ -298,6 +329,35 @@ if (game!) {
       if (result) void result.catch(() => fallback(attempt))
       else legacyLockRequest = true
     } catch { fallback(attempt) }
+  }
+
+  releaseAim = () => {
+    aimMode = 'swap'
+    game.firing = mouseFiring = false
+    clearPointer()
+    if (isLocked()) document.exitPointerLock()
+  }
+
+  const finishSwap = (replacement?: number, resume = true) => {
+    game.resolveCatch(replacement)
+    if (game.pendingCatch) return
+    swap.close()
+    if (game.result) return
+    if (resume) {
+      game.running = false
+      requestAim()
+    } else pause('paused')
+  }
+
+  el('swap-options').addEventListener('click', event => {
+    const button = (event.target as Element).closest<HTMLElement>('[data-slot]')
+    if (button) finishSwap(Number(button.dataset.slot))
+  })
+  el('release-catch').addEventListener('click', () => finishSwap())
+  swap.addEventListener('cancel', event => { event.preventDefault(); finishSwap(undefined, false) })
+
+  deploy.addEventListener('click', () => {
+    if (aimMode === 'menu') requestAim()
   })
   document.addEventListener('pointerlockchange', () => {
     if (isLocked()) {
@@ -314,12 +374,12 @@ if (game!) {
   }
   el('slots').addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLElement>('[data-slot]')
-    if (game.running && button) { select(Number(button.dataset.slot)); button.blur() }
+    if (game.playing && button) { select(Number(button.dataset.slot)); button.blur() }
   })
   canvas.addEventListener('contextmenu', event => event.preventDefault())
   const updateFiring = () => { game.firing = game.keys.has('KeyF') || mouseFiring }
   canvas.addEventListener('mousedown', event => {
-    if (!game.running) return
+    if (!game.playing) return
     if (event.button === 2) game.capture()
     else if (event.button === 0 && aimMode === 'locked') {
       mouseFiring = true
@@ -339,7 +399,7 @@ if (game!) {
     canvas.setPointerCapture(event.pointerId)
   })
   document.addEventListener('pointermove', event => {
-    if (!game.running) return
+    if (!game.playing) return
     if (aimMode !== 'locked' && pointer !== event.pointerId) return
     if (event.movementX || event.movementY) dragMoved = true
     game.look(event.movementX * settings.sensitivity, event.movementY * settings.sensitivity)
@@ -347,7 +407,7 @@ if (game!) {
   document.addEventListener('pointerup', event => {
     if (pointer !== event.pointerId) return
     clearPointer()
-    if (game.running && event.button === 0 && !dragMoved) game.fire()
+    if (game.playing && event.button === 0 && !dragMoved) game.fire()
   })
   const cancelPointer = (event: PointerEvent) => {
     if (pointer === event.pointerId) clearPointer()
@@ -359,7 +419,7 @@ if (game!) {
   canvas.addEventListener('lostpointercapture', cancelPointer)
   document.addEventListener('pointercancel', cancelPointer)
   canvas.addEventListener('wheel', event => {
-    if (!game.running || !event.deltaY) return
+    if (!game.playing || !event.deltaY) return
     event.preventDefault()
     const previous = game.active
     game.cycle(event.deltaY > 0 ? 1 : -1)
@@ -367,12 +427,19 @@ if (game!) {
   }, { passive: false })
   document.addEventListener('keydown', event => {
     const code = event.code
+    if (swap.open) {
+      if (/^Digit[1-4]$/.test(code)) {
+        event.preventDefault()
+        if (!event.repeat) finishSwap(Number(code.at(-1)) - 1)
+      }
+      return
+    }
     if (aimMode !== 'menu' && !event.repeat && (code === 'Escape' || code === 'KeyP')) {
       event.preventDefault()
       pause('paused')
       return
     }
-    if (!game.running) return
+    if (!game.playing) return
     if ((code === 'Space' || code === 'Enter') && event.target instanceof Element &&
       event.target.closest('button, input, [role="button"], [role="slider"]')) return
     if (!/^(Key[WASDEQF]|Space|Arrow(Up|Down|Left|Right)|Digit[1-4])$/.test(code)) return
@@ -389,6 +456,6 @@ if (game!) {
     game.keys.delete(event.code)
     if (event.code === 'KeyF') updateFiring()
   })
-  window.addEventListener('blur', () => pause('paused', false))
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause('paused', false) })
+  window.addEventListener('blur', () => { if (aimMode !== 'swap') pause('paused', false) })
+  document.addEventListener('visibilitychange', () => { if (document.hidden && aimMode !== 'swap') pause('paused', false) })
 }

@@ -24,6 +24,11 @@ const ammo = {
 const ammoLife = 1.3
 const limit = 33
 const maxSpheres = 5
+const sphereGravity = 4.4
+const sphereSpeed = 22
+const captureDuration = 1.36
+const captureColor = '#fff2b0'
+const missedSphere = 'Sphere missed · aim at the monster or move closer'
 const warningMaterial = new T.MeshBasicMaterial({ color: '#ffb047', transparent: true, depthWrite: false, toneMapped: false })
 
 type Wild = ReturnType<typeof makeCreature> & {
@@ -35,7 +40,7 @@ type Wild = ReturnType<typeof makeCreature> & {
 }
 type Shot = {
   mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; velocity: T.Vector3; life: number; kind: 'ammo' | 'sphere' | 'enemy'
-  species?: Species; hit: Set<Wild>; target?: Wild; shake?: number; enemyDamage: number
+  species?: Species; hit: Set<Wild>; target?: Wild; shake?: number; trailTime?: number; enemyDamage: number
 }
 type Burst = { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; age: number; duration: number; size: number }
 type DamageNumber = { node: HTMLDivElement; target: Wild; element: Species; amount: number; position: T.Vector3; age: number; offset: number }
@@ -56,6 +61,8 @@ export class Game {
   wave = 1
   inWave = 0
   running = false
+  pendingCatch: Species | null = null
+  catchNotice: { text: string; tone: 'success' | 'miss'; until: number; slot?: number } | null = null
   result: 'won' | 'lost' | null = null
   firing = false
   yaw = 0
@@ -112,6 +119,7 @@ export class Game {
   }
 
   get species() { return this.party[this.active] ?? 'pyro' }
+  get playing() { return this.running && this.pendingCatch === null }
   get waveSize() { return waves[this.wave - 1].members.length }
   get breakSeconds() { return this.nextWave ? Math.max(0, Math.ceil(this.nextWave - this.time)) : 0 }
 
@@ -125,6 +133,7 @@ export class Game {
     this.bursts = []
     this.damageNumbers = []
     this.party = startingParty()
+    this.pendingCatch = this.catchNotice = null
     this.cooldowns = [0, 0, 0, 0]
     this.active = this.score = this.caught = this.inWave = this.time = this.sphereTime = this.nextWave = this.nextWindup = 0
     this.nextCapture = this.nextFire = this.recoil = this.flashTime = this.lift = this.jumpSpeed = this.yaw = 0
@@ -157,11 +166,11 @@ export class Game {
   }
 
   jump() {
-    if (this.running && this.lift === 0) this.jumpSpeed = 6.6
+    if (this.playing && this.lift === 0) this.jumpSpeed = 6.6
   }
 
   fire() {
-    if (!this.running || this.time < this.nextFire) return
+    if (!this.playing || this.time < this.nextFire) return
     const species = this.species, def = roster[species], profile = ammo[species]
     this.nextFire = this.time + def.rate
     this.recoil = profile.kick
@@ -189,18 +198,21 @@ export class Game {
   }
 
   capture() {
-    if (!this.running || this.time < this.nextCapture) return
+    if (!this.playing || this.time < this.nextCapture) return
     if (!this.spheres) { this.message('No spheres · recharging'); return }
     this.nextCapture = this.time + .43
     if (this.spheres === maxSpheres) this.sphereTime = 0
     this.spheres--
     const direction = this.camera.getWorldDirection(new T.Vector3())
-    this.projectile('sphere', this.camera.position.clone().addScaledVector(direction, .7), direction.multiplyScalar(22), '#fff2b0', .17, 1.4)
+    const origin = this.camera.position.clone().addScaledVector(direction, .7)
+    const velocity = direction.multiplyScalar(sphereSpeed)
+    velocity.y += 1
+    this.projectile('sphere', origin, velocity, captureColor, .17, 1.4)
     this.sound('throw')
   }
 
   ability() {
-    if (!this.running || this.cooldowns[this.active] > 0) return
+    if (!this.playing || this.cooldowns[this.active] > 0) return
     const species = this.species, def = roster[species]
     this.sound('ability', species)
     this.cooldowns[this.active] = def.cooldown
@@ -225,6 +237,34 @@ export class Game {
       }
       this.damage(m, { pyro: 35, aqua: 14, volt: 30, leaf: 17, cryo: 24 }[species], species)
     }
+  }
+
+  resolveCatch(replacement?: number) {
+    const species = this.pendingCatch
+    if (!species) return
+    if (replacement === undefined) {
+      this.pendingCatch = null
+      this.showCatchNotice(`Released ${roster[species].name} · party unchanged`, 'success')
+    } else if (this.linkCatch(species, replacement)) {
+      this.pendingCatch = null
+    }
+    if (!this.pendingCatch && !this.monsters.length && this.wave === waves.length) this.end('won')
+  }
+
+  private showCatchNotice(text: string, tone: 'success' | 'miss', slot?: number) {
+    this.catchNotice = { text, tone, slot, until: this.time + (tone === 'success' ? 4 : 2.3) }
+  }
+
+  private linkCatch(species: Species, replacement?: number) {
+    const result = addCatch(this.party, species, replacement)
+    if (!result) return false
+    this.cooldowns[result.slot] = 0
+    this.slot(this.active)
+    const name = roster[species].name
+    this.showCatchNotice(result.replaced
+      ? `${name} replaced ${roster[result.replaced].name} in slot ${result.slot + 1}`
+      : `Caught ${name}! Linked to slot ${result.slot + 1}`, 'success', result.slot)
+    return true
   }
 
   private resize() {
@@ -285,25 +325,25 @@ export class Game {
     m.tag.remove()
   }
 
-  private finishWild(m: Wild, catchMessage?: string) {
+  private finishWild(m: Wild, captured = false) {
     this.removeWild(m)
     this.monsters = this.monsters.filter(other => m !== other)
-    this.score += catchMessage ? 150 : 100
-    if (!catchMessage) {
+    this.score += captured ? 150 : 100
+    if (!captured) {
       this.spheres = Math.min(maxSpheres, this.spheres + 1)
       this.message(roster[m.species].name + ' driven off · +1 sphere')
       this.burst(m.group.position.clone().add(new T.Vector3(0, .65, 0)), roster[m.species].color, 1.5, .4)
     }
     this.inWave++
-    if (this.monsters.length) {
-      if (catchMessage) this.message(catchMessage)
+    if (this.monsters.length) return
+    if (this.wave === waves.length) {
+      if (!this.pendingCatch) this.end('won')
       return
     }
-    if (this.wave === waves.length) { this.end('won'); return }
     for (const shot of this.shots) if (shot.kind === 'enemy') shot.life = 0
     this.nextWave = this.time + 4
     const restored = this.repair(22)
-    this.message(`${catchMessage ? catchMessage + ' · ' : ''}Wave cleared · ${restored ? `+${restored} integrity` : 'suit at full integrity'}`)
+    this.message(`Wave cleared · ${restored ? `+${restored} integrity` : 'suit at full integrity'}`)
   }
 
   private monsterCenter(m: Wild, out: T.Vector3) {
@@ -416,7 +456,7 @@ export class Game {
     for (const m of [...this.monsters]) {
       const dx = this.camera.position.x - m.x, dz = this.camera.position.z - m.z
       const distance = Math.hypot(dx, dz)
-      if (this.running && !m.pending) {
+      if (this.playing && !m.pending) {
         m.slow = Math.max(0, m.slow - dt)
         m.root = Math.max(0, m.root - dt)
         m.hurt = Math.max(0, m.hurt - dt)
@@ -579,28 +619,28 @@ export class Game {
         const t = shot.shake
         pos.x = m.x + Math.sin(t * 25) * .14 * Math.sin(t * 4) ** 2
         pos.y = height(m.x, m.z) + .27 + Math.max(0, .75 - t * 3) + Math.abs(Math.sin(t * 9)) * .12
+        pos.z = m.z
         shot.mesh.rotation.z = Math.sin(t * 23) * .39
+        if (Math.floor(t * 3) > Math.floor((t - dt) * 3)) this.burst(pos, captureColor, .7, .3)
         if (shot.life <= 0) {
           if (Math.random() < catchChance(m.hp, m.maxHp)) {
-            const result = addCatch(this.party, m.species, this.active)
-            if (result) {
-              this.cooldowns[result.slot] = 0
-              this.slot(this.active)
-              this.caught++
-              const catchMessage = result.replaced
-                ? `Caught ${roster[m.species].name}! Replaced ${roster[result.replaced].name} in slot ${result.slot + 1}`
-                : `Caught ${roster[m.species].name}! Added to slot ${result.slot + 1}`
-              this.burst(pos, '#fff2b0', 2.2, .52)
-              this.sound('caught')
-              this.finishWild(m, catchMessage)
-              continue
+            this.caught++
+            this.burst(pos, roster[m.species].color, 2.2, .52)
+            this.sound('caught')
+            if (!this.linkCatch(m.species)) {
+              this.pendingCatch = m.species
+              this.keys.clear()
+              this.firing = false
             }
+            this.finishWild(m, true)
+            if (!this.playing) break
+            continue
           }
           m.pending = false
           m.group.visible = true
           m.aggro = true
-          this.burst(pos, '#fff2b0', 1.0, .38)
-          this.message(`${roster[m.species].name} broke free · weaken it first`)
+          this.burst(pos, '#ff9c85', 1.0, .38)
+          this.showCatchNotice(`${roster[m.species].name} broke free · lower its HP for better odds`, 'miss')
           this.sound('escaped')
         }
         continue
@@ -610,8 +650,12 @@ export class Game {
         continue
       }
       if (shot.kind === 'sphere') {
-        shot.velocity.y -= dt * 3.2
         shot.mesh.rotation.x += dt * 8
+        shot.trailTime = (shot.trailTime ?? 0) + dt
+        if (shot.trailTime >= .055) {
+          shot.trailTime -= .055
+          this.burst(pos, captureColor, .11, .24)
+        }
       }
       if (shot.species === 'leaf') {
         let nearest: Wild | undefined
@@ -631,6 +675,10 @@ export class Game {
       }
       const old = pos.clone()
       pos.addScaledVector(shot.velocity, dt)
+      if (shot.kind === 'sphere') {
+        pos.y -= sphereGravity * dt * dt / 2
+        shot.velocity.y -= sphereGravity * dt
+      }
       const segment = new T.Line3(old, pos)
       if (shot.kind === 'enemy') {
         const feet = this.camera.position.clone()
@@ -650,14 +698,13 @@ export class Game {
         for (const { m, point } of contacts) {
           if (shot.kind === 'sphere') {
             shot.target = m
-            shot.life = 1.36
+            shot.life = captureDuration
             m.pending = true
             m.windup = 0
             m.attack = .65
             m.warning.visible = false
             m.group.visible = false
-            this.burst(point, '#fff2b0', .95, .32)
-            this.message('Sphere engaged…')
+            this.burst(point, captureColor, .95, .32)
             this.sound('engage')
             break
           }
@@ -691,7 +738,7 @@ export class Game {
   }
 
   private miss() {
-    this.message('Sphere missed · aim at a wild monster')
+    this.showCatchNotice(missedSphere, 'miss')
     this.sound('miss')
   }
 
@@ -714,11 +761,12 @@ export class Game {
     this.camera.updateMatrixWorld()
     for (const m of this.monsters) {
       const dist = this.camera.position.distanceTo(m.group.position)
-      const projected = this.vec.set(m.x, m.group.position.y + 2.24 * m.group.scale.x, m.z).project(this.camera)
-      const visible = !m.pending && Math.abs(projected.x) < 1.02 && Math.abs(projected.y) < 1.02 && projected.z > 0 && projected.z < 1 && dist < 29
+      const projected = this.vec.set(m.x, m.group.position.y + (m.pending ? 1.18 : 2.24) * m.group.scale.x, m.z).project(this.camera)
+      const visible = Math.abs(projected.x) < 1.02 && Math.abs(projected.y) < 1.02 && projected.z > 0 && projected.z < 1 && dist < 29
       m.tag.hidden = !visible
       if (!visible) continue
       const hp = m.hp / m.maxHp
+      m.tag.classList.toggle('capturing', m.pending)
       const px = T.MathUtils.clamp((projected.x * .5 + .5) * innerWidth, 56, innerWidth - 56)
       const py = T.MathUtils.clamp((.5 - projected.y * .5) * innerHeight, 74, innerHeight - 110)
       const scale = T.MathUtils.clamp(1.08 - (dist - 6) * .018, .78, 1.04)
@@ -729,16 +777,16 @@ export class Game {
       const matchup = elementalMultiplier(this.species, m.species)
       const warning = m.windup ? m.apex ? 'Ice fan · strafe' : wildAttacks[m.species].label : ''
       const label = m.tag.querySelector('span')!
-      const text = warning || (matchup > 1 ? `Weak to ${roster[this.species].element}` : matchup < 1 ? `Resists ${roster[this.species].element}` : '')
+      const text = m.pending ? '' : warning || (matchup > 1 ? `Weak to ${roster[this.species].element}` : matchup < 1 ? `Resists ${roster[this.species].element}` : '')
       if (label.textContent !== text) label.textContent = text
-      m.tag.classList.toggle('charging', Boolean(warning))
+      m.tag.classList.toggle('charging', !m.pending && Boolean(warning))
       m.tag.classList.toggle('resists', matchup < 1)
       const status = m.root > 0 ? 'SNARED' : m.burn > 0 ? 'BURN' : m.slow > 0 ? 'SLOW' : ''
       const badge = m.tag.lastElementChild!
-      badge.textContent = hp < .4
+      badge.textContent = m.pending ? '◈ Catching…' : hp < .4
         ? `◈ ${Math.round(catchChance(m.hp, m.maxHp) * 100)}% CATCH${status ? ` · ${status}` : ''}`
         : status
-      m.tag.classList.toggle('has-status', Boolean(status) && hp >= .4)
+      m.tag.classList.toggle('has-status', !m.pending && Boolean(status) && hp >= .4)
     }
   }
 
@@ -764,7 +812,7 @@ export class Game {
   private frame = (now: number) => {
     const dt = Math.min(.05, (now - (this.last || now)) / 1000)
     this.last = now
-    if (this.running) {
+    if (this.playing) {
       this.time += dt
       this.sphereTime += dt
       if (this.sphereTime >= 9) {
@@ -785,10 +833,10 @@ export class Game {
       this.recoil *= Math.exp(-dt * 15)
       this.switchAnim = Math.max(0, this.switchAnim - dt * 5.2)
     }
-    const visualTime = this.running ? this.time : this.time === 0 ? now / 1000 : this.time
+    const visualTime = this.playing ? this.time : this.time === 0 ? now / 1000 : this.time
     this.arena.update(visualTime)
     this.updateWild(dt, visualTime)
-    if (this.running) {
+    if (this.playing) {
       this.bursts = this.bursts.filter(burst => {
         burst.age += dt
         const progress = burst.age / burst.duration
@@ -820,9 +868,9 @@ export class Game {
       this.flash.scale.set(.08 + .17 * intensity, .08 + .17 * intensity, .19 + .17 * intensity)
       this.flash.material.opacity = .88 * intensity
       this.flashCore.material.opacity = intensity
-      this.flashTime = Math.max(0, this.flashTime - dt)
+      if (this.playing) this.flashTime = Math.max(0, this.flashTime - dt)
       this.updateTags()
-      this.updateDamageNumbers(dt)
+      this.updateDamageNumbers(this.playing ? dt : 0)
     }
     this.updateHud()
     this.renderer.render(this.scene, this.camera)

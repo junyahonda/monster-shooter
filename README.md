@@ -1,6 +1,6 @@
 # Monster Shooter
 
-A first-person monster-catching arena set in Wildspark Reserve. Weaken wild monsters with elemental ammo, catch them with capture spheres, and link them to your blaster. Pyrokit and Aquafin are your starting crew. Catch two more to fill your gun; after that, any new catch replaces your active slot.
+A first-person monster-catching arena set in Wildspark Reserve. Weaken wild monsters with elemental ammo, catch them with capture spheres, and link them to your blaster. Pyrokit and Aquafin are your starting crew. Catch two more to fill your gun; after that, choose which slot to replace, or release the new catch to keep your party.
 
 ## Play locally
 

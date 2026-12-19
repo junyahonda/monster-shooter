@@ -2,19 +2,21 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createServer } from 'vite'
+import { levels } from '../src/encounters.ts'
 import { addCatch, startingParty } from '../src/roster.ts'
 
-let server, Game
+let server, Game, loadProgress, recordProgress
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null } })
   Game = (await server.ssrLoadModule('/src/game.ts')).Game
+  ;({ loadProgress, recordProgress } = await server.ssrLoadModule('/src/progress.ts'))
 })
 after(async () => server?.close())
 
 function gameWith(...monsters) {
   const game = Object.assign(Object.create(Game.prototype), {
     party: startingParty(), active: 0, running: true, pendingCatches: [], monsters, shots: [],
-    time: 0, wave: 1, inWave: 0, score: 0, caught: 0, hp: 100, firing: false,
+    time: 0, level: 1, levelComplete: false, result: null, wave: 1, inWave: 0, score: 0, caught: 0, hp: 100, firing: false,
     cooldowns: [0, 0, 0, 0], keys: new Set(), sound() {}, burst() {}, message() {}, tintGun() {}, removeWild() {},
   })
   return game
@@ -44,6 +46,26 @@ test('a Novaray volley hits at its usual range, but strafing dodges it', () => {
   }
   assert.ok(engage(false) < 100, 'at least one bolt hits a stationary player nine units away')
   assert.equal(engage(true), 100)
+})
+
+test('Apex Solarion keeps its telegraph and recovers faster than regular Solarion', t => {
+  const target = Object.assign(wild('solar', 420), { apex: true, aggro: true, attack: 0, windup: 0, phase: 0, aim: new Vector3() })
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  game.camera.position.set(9, 2.04, 0)
+  game.nextWindup = 0
+  game.projectile = t.mock.fn()
+  game.updateWildAttack(target, 9, 0, 9, .05)
+  assert.equal(target.windup, 1.3)
+  assert.equal(game.projectile.mock.callCount(), 0)
+  game.updateWildAttack(target, 9, 0, 9, target.windup)
+  assert.equal(game.projectile.mock.callCount(), 3)
+  assert.equal(target.attack, 1.9)
+
+  target.apex = false
+  target.windup = 1.12
+  game.updateWildAttack(target, 9, 0, 9, target.windup)
+  assert.equal(target.attack, 2.7)
 })
 
 test('only a defeat rolls once for capture, and a duplicate levels the linked monster', t => {
@@ -110,6 +132,79 @@ test('the firing slot level scales both launched ammo and ability damage', t => 
   assert.equal(projectile.mock.calls[0].arguments[7], 13 * 1.2)
   assert.equal(damage.mock.calls[0].arguments[1], 35 * 1.2)
   assert.equal(target.burnDamage, 5.5 * 1.2)
+})
+
+test('clearing a zone waits for its final catch before advancing with the same crew and score', t => {
+  t.mock.method(Math, 'random', () => 0)
+  const target = wild('volt', 20)
+  const game = gameWith(target)
+  game.wave = levels[0].waves.length
+  game.hp = 64
+  addCatch(game.party, 'leaf')
+  addCatch(game.party, 'cryo')
+  game.camera = new PerspectiveCamera()
+  game.arena = { setPalette: t.mock.fn() }
+  game.spawnWave = t.mock.fn()
+  game.bursts = game.damageNumbers = []
+  game.shots.push({ kind: 'enemy', life: 1, mesh: new Group() })
+  game.damage(target, 20)
+  assert.equal(game.pendingCatch, 'volt')
+  assert.equal(game.advanceLevel(), false)
+  assert.equal(game.shots[0].life, 0)
+  assert.equal(game.resolveCatch(3), true)
+  assert.equal(game.levelComplete, true)
+  assert.equal(game.playing, false)
+  assert.equal(game.advanceLevel(), true)
+  assert.deepEqual([game.level, game.wave, game.score, game.caught, game.hp, game.maxHp], [2, 1, 150, 1, 99, 108])
+  assert.deepEqual(game.party[3], { species: 'volt', level: 1 })
+  assert.equal(game.shots.length, 0)
+  assert.equal(game.arena.setPalette.mock.calls[0].arguments[0].sky, levels[1].palette.sky)
+  assert.equal(game.spawnWave.mock.callCount(), 1)
+  assert.equal(game.advanceLevel(), false)
+})
+
+test('only finishing the last zone wins, after a pending boss catch is resolved', t => {
+  t.mock.method(Math, 'random', () => 0)
+  const apex = Object.assign(wild('solar', 20), { apex: true })
+  const game = gameWith(apex)
+  game.level = levels.length
+  game.wave = levels.at(-1).waves.length
+  addCatch(game.party, 'leaf')
+  addCatch(game.party, 'cryo')
+  game.feedback = t.mock.fn()
+  game.damage(apex, 20)
+  assert.equal(game.result, null)
+  assert.equal(game.pendingCatch, 'solar')
+  assert.equal(game.resolveCatch(), true)
+  assert.equal(game.result, 'won')
+  assert.equal(game.running, false)
+  assert.equal(game.advanceLevel(), false)
+})
+
+test('best score, furthest level, and victory persist through lower-scoring runs', () => {
+  const data = new Map()
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+  const fresh = loadProgress(storage)
+  assert.deepEqual(fresh, { bestScore: 0, furthestLevel: 0, completed: false })
+  const best = recordProgress(storage, fresh, 3000, 5, false)
+  const victory = recordProgress(storage, best, 2500, levels.length, true)
+  assert.equal(recordProgress(storage, victory, 100, 1, false), victory)
+  assert.deepEqual(loadProgress(storage), { bestScore: 3000, furthestLevel: levels.length, completed: true })
+  storage.setItem = () => { throw new Error('storage blocked') }
+  assert.equal(recordProgress(storage, victory, 5000, 1, false).bestScore, 5000)
+})
+
+test('a stale tab merges better records saved by another tab before writing', () => {
+  const data = new Map()
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+  const stale = recordProgress(storage, loadProgress(storage), 500, 2, false)
+  recordProgress(storage, stale, 3000, levels.length, true)
+  const victory = { bestScore: 3000, furthestLevel: levels.length, completed: true }
+  assert.deepEqual(recordProgress(storage, stale, 1000, 3, false), victory)
+  assert.deepEqual(loadProgress(storage), victory)
+  const merged = { ...victory, bestScore: 4000 }
+  assert.deepEqual(recordProgress(storage, stale, 4000, 4, false), merged)
+  assert.deepEqual(loadProgress(storage), merged)
 })
 
 test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Flare', () => {

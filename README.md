@@ -6,6 +6,12 @@ Common monsters have a 60% catch chance. Rare Novaray (35%) brings twin plasma p
 
 Your active monster cycles through occupied slots every five seconds of play. Pausing or choosing a replacement stops the timer until play resumes, and manually selecting a slot restarts it.
 
+## Expedition
+
+Fight through six zones, from the Glimmerfields to Solar Crown. Each zone has two waves with different monster mixes, formations, and scenery. Wild monsters get tougher and faster as you progress. Defeat Apex Solarion in the final wave to secure the reserve.
+
+Clear both waves, then select **Enter [next zone]** to continue with the same score, captures, and crew. Each new zone repairs up to 35 suit integrity, raises the suit's maximum by 8, and shortens the time between shots by another 4% of the original firing interval. Your best score and furthest level are saved in the browser, but each new run starts at level 1.
+
 ## Play locally
 
 Requires Node.js 22 or later and a desktop browser with WebGL 2.

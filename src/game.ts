@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { ammoHitRadiusSquared, piercingLaunch, targetDepth } from './aim'
 import { height, makeArena, makeCreature, makeGun } from './art'
-import { elementalMultiplier, waves, wildAttacks, wildMaxHp } from './encounters'
+import { elementalMultiplier, fireInterval, levelRepair, levels, suitIntegrity, wildAttacks, wildMaxHp } from './encounters'
 import type { ArenaHandle } from './art'
 import { addCatch, autoCatchChance, autoCycleSeconds, autoCycleSlot, levelDamageMultiplier, nextSlot, rarityLabel, roster, startingParty } from './roster'
 import type { Sound } from './audio'
@@ -69,6 +69,8 @@ export class Game {
   hp = 100
   score = 0
   caught = 0
+  level = 1
+  levelComplete = false
   wave = 1
   inWave = 0
   running = false
@@ -130,33 +132,52 @@ export class Game {
 
   get species() { return this.party[this.active]?.species ?? 'pyro' }
   get pendingCatch() { return this.pendingCatches[0] ?? null }
-  get playing() { return this.running && this.pendingCatch === null }
+  get playing() { return this.running && !this.levelComplete && this.pendingCatch === null }
   get cycleProgress() { return Math.min(1, (this.time - this.lastSwitch) / autoCycleSeconds) }
-  get waveSize() { return waves[this.wave - 1].members.length }
+  get zone() { return levels[this.level - 1] }
+  get waveSize() { return this.zone.waves[this.wave - 1].members.length }
+  get maxHp() { return suitIntegrity(this.level) }
   get breakSeconds() { return this.nextWave ? Math.max(0, Math.ceil(this.nextWave - this.time)) : 0 }
 
   reset() {
     for (const monster of this.monsters) this.removeWild(monster)
-    for (const shot of this.shots) this.removeShot(shot)
-    for (const burst of this.bursts) { burst.mesh.removeFromParent(); burst.mesh.material.dispose() }
-    for (const { node } of this.damageNumbers) node.remove()
     this.monsters = []
-    this.shots = []
-    this.bursts = []
-    this.damageNumbers = []
     this.party = startingParty()
     this.pendingCatches = []
     this.catchNotice = null
     this.cooldowns = [0, 0, 0, 0]
-    this.active = this.score = this.caught = this.inWave = this.time = this.nextWave = this.nextWindup = 0
-    this.nextFire = this.recoil = this.flashTime = this.lift = this.jumpSpeed = this.yaw = 0
-    this.hp = 100
-    this.wave = 1
+    this.active = this.score = this.caught = this.time = 0
+    this.level = 1
+    this.hp = this.maxHp
     this.result = null
+    this.slot(0)
+    this.startLevel()
+  }
+
+  advanceLevel() {
+    if (!this.levelComplete || this.result || this.pendingCatch || this.level >= levels.length) return false
+    this.level++
+    this.repair(levelRepair)
+    this.startLevel()
+    return true
+  }
+
+  private startLevel() {
+    for (const shot of this.shots) this.removeShot(shot)
+    for (const burst of this.bursts) { burst.mesh.removeFromParent(); burst.mesh.material.dispose() }
+    for (const { node } of this.damageNumbers) node.remove()
+    this.shots = []
+    this.bursts = []
+    this.damageNumbers = []
+    this.keys.clear()
+    this.firing = this.levelComplete = false
+    this.inWave = this.nextWave = this.recoil = this.flashTime = this.lift = this.jumpSpeed = this.yaw = this.walkBob = 0
+    this.nextFire = this.lastSwitch = this.time
+    this.wave = 1
     this.pitch = -.077
     this.camera.position.set(0, 2.04, 7.5)
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
-    this.slot(0)
+    this.arena.setPalette(this.zone.palette)
     this.spawnWave()
   }
 
@@ -189,7 +210,7 @@ export class Game {
     if (!this.playing || this.time < this.nextFire) return
     const species = this.species, def = roster[species], profile = ammo[species]
     const multiplier = levelDamageMultiplier(this.party[this.active]?.level ?? 1)
-    this.nextFire = this.time + def.rate
+    this.nextFire = this.time + def.rate * fireInterval(this.level)
     this.recoil = profile.kick
     this.flashTime = .095
     this.flash.material.color.set(def.color)
@@ -253,7 +274,7 @@ export class Game {
       this.showCatchNotice(species, `Released ${roster[species].name} · party unchanged`, 'success')
     } else if (!this.linkCatch(species, replacement)) return
     this.pendingCatches.shift()
-    if (!this.pendingCatch && !this.monsters.length && this.wave === waves.length) this.end('won')
+    if (!this.pendingCatch && !this.monsters.length) this.settleEncounter()
     return true
   }
 
@@ -281,13 +302,13 @@ export class Game {
   }
 
   private repair(amount: number) {
-    const restored = Math.min(100 - this.hp, amount)
+    const restored = Math.min(this.maxHp - this.hp, amount)
     this.hp += restored
     return restored
   }
 
   private spawnWave() {
-    const { members, apex } = waves[this.wave - 1]
+    const { members, apex } = this.zone.waves[this.wave - 1]
     const player = this.camera.position
     const centerX = T.MathUtils.clamp(player.x - Math.sin(this.yaw) * 11, -limit + 9, limit - 9)
     const centerZ = T.MathUtils.clamp(player.z - Math.cos(this.yaw) * 11, -limit + 9, limit - 9)
@@ -297,9 +318,12 @@ export class Game {
     const x = nearCenter ? player.x + Math.sin(angle) * 12 : centerX
     const z = nearCenter ? player.z + Math.cos(angle) * 12 : centerZ
     members.forEach((species, i) => {
-      const side = (i - (members.length - 1) / 2) * 3.8
-      this.spawn(species, T.MathUtils.clamp(x - Math.cos(angle) * side, -limit, limit),
-        T.MathUtils.clamp(z + Math.sin(angle) * side, -limit, limit), i, species === apex)
+      const offset = i - (members.length - 1) / 2
+      const side = offset * (this.zone.formation === 'flanks' ? 5.2 : 3.8)
+      const depth = this.zone.formation === 'wedge' ? Math.abs(offset) * 2
+        : this.zone.formation === 'flanks' ? -Math.abs(offset) * 1.5 : 0
+      this.spawn(species, T.MathUtils.clamp(x - Math.cos(angle) * side + Math.sin(angle) * depth, -limit, limit),
+        T.MathUtils.clamp(z + Math.sin(angle) * side + Math.cos(angle) * depth, -limit, limit), i, species === apex)
     })
     this.nextWindup = this.time + 1.6
   }
@@ -319,7 +343,7 @@ export class Game {
     tag.style.setProperty('--element', def.color)
     tag.innerHTML = `<div><b>${def.glyph}</b> ${apex ? 'Apex ' : ''}${def.name} <em class="rarity" data-rarity="${def.rarity}">${rarityLabel[def.rarity]}</em></div><i></i><span></span><small></small>`
     this.tags.append(tag)
-    const maxHp = wildMaxHp(def.rarity, this.wave, apex)
+    const maxHp = wildMaxHp(def.rarity, this.level, apex)
     const phase = index * 2.3
     const yaw = Math.atan2(this.camera.position.x - x, this.camera.position.z - z)
     this.monsters.push({ ...visual, tag, warning, x, z, species, apex, phase, maxHp, hp: maxHp,
@@ -354,11 +378,16 @@ export class Game {
     }
     this.inWave++
     if (this.monsters.length) return
-    if (this.wave === waves.length) {
-      if (!this.pendingCatch) this.end('won')
+    for (const shot of this.shots) if (shot.kind === 'enemy') shot.life = 0
+    if (!this.pendingCatch) this.settleEncounter()
+  }
+
+  private settleEncounter() {
+    if (this.wave === this.zone.waves.length) {
+      if (this.level === levels.length) this.end('won')
+      else this.levelComplete = true
       return
     }
-    for (const shot of this.shots) if (shot.kind === 'enemy') shot.life = 0
     this.nextWave = this.time + 4
     const restored = this.repair(22)
     this.message(`Wave cleared · ${restored ? `+${restored} integrity` : 'suit at full integrity'}`)
@@ -575,7 +604,7 @@ export class Game {
     if (m.windup) {
       m.windup = Math.max(0, m.windup - dt)
       if (m.windup) return
-      m.attack = attack.recovery + (m.phase % .4)
+      m.attack = (m.apex ? 1.9 : attack.recovery) + (m.phase % .4)
       m.lunge = attack.kind === 'melee' ? 1 : .85
       if (attack.kind === 'melee') {
         if (distance < attack.range && this.lift < .8) this.hurt(attack.damage)
@@ -602,7 +631,7 @@ export class Game {
     const radial = !m.aggro ? 0 : attack.kind === 'melee' ? Number(distance > attack.range * .8)
       : distance > 9 ? 1 : distance < 5.5 ? -.72 : 0
     const strafe = m.aggro && attack.kind === 'ranged' ? Math.sin(t) * .55 : 0
-    const speed = (m.slow ? .43 : 1) * (m.hp < m.maxHp * .37 ? .63 : 1) * attack.pace * dt
+    const speed = (m.slow ? .43 : 1) * (m.hp < m.maxHp * .37 ? .63 : 1) * attack.pace * this.zone.pace * dt
     const length = distance || 1
     let vx = (dx * radial - dz * strafe) / length
     let vz = (dz * radial + dx * strafe) / length
@@ -662,14 +691,14 @@ export class Game {
           if (shot.species === 'pyro') applyBurn(m, 1.4, 5.5 * shot.levelMultiplier)
           if (shot.species === 'aqua') m.slow = 2.2
           if (shot.species === 'cryo') m.slow = 1.1
-          this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species), shot.species)
+          this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species, m.apex), shot.species)
           if (shot.species === 'volt') {
             const other = this.monsters.find(candidate => candidate !== m && Math.hypot(candidate.x - m.x, candidate.z - m.z) < 5.4)
             if (other) {
               const end = this.monsterCenter(other, new T.Vector3())
               const bolt = this.projectileArc(point, end)
               this.bursts.push({ mesh: bolt, duration: .15, age: 0, size: 0 })
-              this.damage(other, 9 * shot.levelMultiplier * elementalMultiplier(shot.species, other.species), shot.species)
+              this.damage(other, 9 * shot.levelMultiplier * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
             }
           }
           if (!isPiercing(shot.species)) { shot.life = 0; break }
@@ -714,7 +743,7 @@ export class Game {
       m.tag.style.transform = `translate(${px}px,${py}px) translate(-50%,-100%) scale(${scale.toFixed(3)})`
       m.tag.style.zIndex = String(Math.max(1, Math.round(100 - dist)))
       m.tag.style.setProperty('--hp', String(hp))
-      const matchup = elementalMultiplier(this.species, m.species)
+      const matchup = elementalMultiplier(this.species, m.species, m.apex)
       const warning = m.windup ? wildAttacks[m.species].label : ''
       const label = m.tag.querySelector('span')!
       const text = warning || (matchup > 1 ? `Weak to ${roster[this.species].element}` : matchup < 1 ? `Resists ${roster[this.species].element}` : '')
@@ -764,7 +793,7 @@ export class Game {
         this.nextWave = this.inWave = 0
         this.wave++
         this.spawnWave()
-        const apex = waves[this.wave - 1].apex
+        const apex = this.zone.waves[this.wave - 1].apex
         this.message(apex ? `Final wave · Apex ${roster[apex].name}` : `Wave ${this.wave} · wild monsters incoming`)
       }
       this.updateShots(dt)

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { elementalMultiplier, waves, wildAttacks, wildMaxHp } from '../src/encounters.ts'
+import { elementalMultiplier, fireInterval, levels, suitIntegrity, wildAttacks, wildMaxHp } from '../src/encounters.ts'
 import { roster, startingParty } from '../src/roster.ts'
+
+const waves = levels.flatMap(level => level.waves)
 
 test('elemental ammo rewards counters, resists mirrors, and leaves unrelated elements neutral', () => {
   assert.equal(elementalMultiplier('aqua', 'pyro'), 1.5)
@@ -11,12 +13,32 @@ test('elemental ammo rewards counters, resists mirrors, and leaves unrelated ele
 })
 
 test('a small opening squad ramps into a mixed final encounter with one counterable apex', () => {
-  assert.deepEqual(waves.map(wave => wave.members.length), [3, 4, 5, 3])
+  assert.equal(waves[0].members.length, 3)
   assert.deepEqual(new Set(waves.flatMap(wave => wave.members)), new Set(Object.keys(roster)))
   const final = waves.at(-1)
   assert.ok(waves.slice(0, -1).every(wave => !wave.apex))
   assert.equal(final.members.filter(species => species === final.apex).length, 1)
-  assert.ok(startingParty().some(member => member && elementalMultiplier(member.species, final.apex) > 1))
+  assert.ok(startingParty().some(member => member && elementalMultiplier(member.species, final.apex, true) > 1))
+})
+
+test('Apex Solarion has a larger health pool and takes a smaller bonus from its water weakness', () => {
+  assert.equal(wildMaxHp('legendary', levels.length, true), 420)
+  assert.equal(wildMaxHp('legendary', levels.length, false), 136)
+  assert.equal(elementalMultiplier('aqua', 'solar', true), 1.25)
+  assert.equal(elementalMultiplier('aqua', 'solar'), 1.5)
+})
+
+test('zones have distinct palettes and formations, and ramp enemy pace and player upgrades', () => {
+  assert.equal(levels.length, 6)
+  assert.ok(levels.every(level => level.waves.length === 2))
+  assert.equal(new Set(levels.map(level => level.palette.sky)).size, levels.length)
+  assert.equal(new Set(levels.map(level => level.formation)).size, 3)
+  for (let i = 1; i < levels.length; i++) {
+    assert.ok(levels[i].pace > levels[i - 1].pace)
+    assert.ok(wildMaxHp('common', i + 1, false) > wildMaxHp('common', i, false))
+    assert.ok(suitIntegrity(i + 1) > suitIntegrity(i))
+    assert.ok(fireInterval(i + 1) < fireInterval(i))
+  }
 })
 
 test('every wild attack has a windup and recovery, with different melee ranges and ranged speeds', () => {

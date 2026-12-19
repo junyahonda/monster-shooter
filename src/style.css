@@ -86,6 +86,7 @@ h1 span { color: #87dcca; }
 .wave { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 8px; padding: 5px 14px 8px; }
 .wave > span, .stats span, .metric span, .party-line, .ability-label, .ability-status { font: 800 10px var(--mono); letter-spacing: .1em; color: var(--muted); }
 .wave > strong { color: var(--gold); font-size: 21px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+#wave { grid-column: 1 / -1; margin-top: 4px; color: var(--muted); font: 800 10px var(--mono); }
 .wave-progress { grid-column: 1 / -1; display: flex; gap: 4px; margin-top: 4px; }
 .wave-progress i { flex: 1; background: #fff6d738; height: 4px; border-radius: 2px; }
 .wave-progress i.filled { background: var(--gold); box-shadow: 0 0 6px #ffd87888; }

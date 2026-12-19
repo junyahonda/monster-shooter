@@ -23,6 +23,12 @@ test('aim retains the nearer depth and does not snap to a miss or a target behin
   }
 })
 
+test('aim accepts the larger hit radius of a scaled apex', () => {
+  const center = new Vector3(1.1, 0, -8)
+  assert.equal(targetDepth(ray, center, 40), 40)
+  assert.equal(targetDepth(ray, center, 40, ammoHitRadiusSquared * 1.5 ** 2), 8)
+})
+
 test('piercing shots reach a point-blank target and both aligned targets beyond the muzzle', () => {
   const { origin, velocity } = piercingLaunch(ray, 36)
   const shardPath = new Line3(origin, origin.clone().addScaledVector(velocity, 1.3))

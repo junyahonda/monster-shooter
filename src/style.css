@@ -81,6 +81,7 @@ h1 span { color: #87dcca; }
 .wave-progress { grid-column: 1 / -1; display: flex; gap: 3px; }
 .wave-progress i { flex: 1; background: #fff6d737; height: 3px; }
 .wave-progress i.filled { background: var(--gold); }
+#wave-break { grid-column: 1 / -1; margin-top: 5px; color: var(--gold); font: 800 9px var(--mono); }
 .stats { justify-self: end; display: flex; gap: 13px; align-items: stretch; padding: 6px 7px 6px 11px; }
 .stats > div { display: grid; min-width: 38px; align-self: center; }
 .stats strong { font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; }
@@ -110,6 +111,10 @@ h1 span { color: #87dcca; }
 .wild-tag > i::before { content: ""; display: block; width: calc(100% * var(--hp,1)); height: 100%; background: var(--element); }
 .wild-tag > small { display: none; color: #1f3342; background: var(--gold); padding: 1px 5px; margin: 3px auto 0; border-radius: 3px; }
 .wild-tag.weak > small { display: table; }
+.wild-tag.apex > div { border-color: var(--gold); color: var(--gold); }
+.wild-tag > span:not(:empty) { display: table; margin: 3px auto 0; border-radius: 3px; padding: 2px 5px; background: #152a36f5; color: #a8eb7b; white-space: nowrap; }
+.wild-tag.resists > span { color: #ffe0ab; }
+.wild-tag.charging > span { background: #ffb047; color: #352517; }
 .damage-number { position: absolute; top: 0; left: 0; z-index: 1; font: 900 clamp(17px, 1.8vw, 30px) var(--mono); text-shadow: -1px -1px #102632, 1px -1px #102632, -1px 1px #102632, 1px 1px #102632, 0 2px 4px #102632; }
 
 .hud-bottom { position: absolute; bottom: 17px; inset-inline: 23px; display: grid; grid-template-columns: minmax(137px,185px) minmax(0,660px) minmax(142px,185px); align-items: end; justify-content: space-between; gap: 13px; }
@@ -122,6 +127,8 @@ h1 span { color: #87dcca; }
 .metric strong { font-size: 13px; }
 .health-track,.ability-track { background: #d5efde31; height: 4px; border-radius: 3px; overflow: hidden; margin-top: 4px; }
 .health-track i,.ability-track i { display: block; height: 100%; width: 100%; background: #96e5b2; transition: width .18s; }
+.health.critical #hp { color: #ff9d9d; }
+.health.critical .health-track i { background: #ff7979; }
 .pips { display: flex; gap: 3px; margin-top: 4px; }
 .pips i { flex: 1; height: 4px; background: #fff6d735; border-radius: 2px; }
 .pips i.filled { background: var(--gold); }

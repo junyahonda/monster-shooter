@@ -12,8 +12,8 @@ export function piercingLaunch(ray: Ray, speed: number) {
   return { origin: ray.origin, velocity: ray.direction.clone().multiplyScalar(speed) }
 }
 
-export function targetDepth(ray: Ray, center: Vector3, range: number) {
+export function targetDepth(ray: Ray, center: Vector3, range: number, hitRadiusSquared = ammoHitRadiusSquared) {
   const depth = depthAlong(ray, center)
-  if (depth <= 0 || depth >= range || ray.distanceSqToPoint(center) >= ammoHitRadiusSquared) return range
+  if (depth <= 0 || depth >= range || ray.distanceSqToPoint(center) >= hitRadiusSquared) return range
   return depth
 }

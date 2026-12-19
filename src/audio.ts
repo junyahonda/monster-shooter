@@ -86,6 +86,11 @@ export class Sfx {
     this.active.clear()
   }
 
+  finishRun(won: boolean) {
+    if (!won) this.stop()
+    this.play('end')
+  }
+
   play(...sound: Sound) {
     const [kind] = sound
     const ctx = this.context

@@ -33,6 +33,7 @@ app.innerHTML = `
     <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
     <div id="hurt" aria-hidden="true"></div>
     <div id="toast" role="status"></div>
+    <div id="catch-notice" role="status" hidden></div>
     <footer class="hud-bottom">
       <div class="readouts">
         <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp">100</strong></div><div class="health-track"><i id="health-fill"></i></div></div></div>
@@ -43,7 +44,7 @@ app.innerHTML = `
         <div id="slots" class="slots"></div>
         <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>LMB</kbd> Fire</span><span><kbd>E</kbd> Capture</span><span><kbd>1–4</kbd> Switch</span><span><kbd>Q</kbd> Ability</span></div>
       </div>
-      <div class="ability" id="ability"><div class="ability-symbol" id="ability-icon"></div><div><span class="ability-label"><kbd>Q</kbd> ACTIVE ABILITY</span><strong id="ability-name"></strong><div class="ability-status" id="ability-status"></div><div class="ability-track"><i id="ability-fill"></i></div></div></div>
+      <div class="ability" id="ability"><div class="ability-symbol" id="ability-icon"></div><div><span class="ability-label"><kbd>Q</kbd> <span id="ability-slot">SLOT 1</span> ABILITY</span><strong id="ability-name"></strong><div class="ability-status" id="ability-status"></div><div class="ability-track"><i id="ability-fill"></i></div></div></div>
     </footer>
   </section>
   <section class="screen" id="screen" aria-label="Game menu">
@@ -66,6 +67,13 @@ app.innerHTML = `
     </div>
     <footer class="screen-footer"><span><i></i> ZONE 01 <b>THE GLIMMERFIELDS</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
   </section>
+  <dialog id="swap" aria-labelledby="swap-title" aria-describedby="swap-help">
+    <div class="swap-kicker">◈ &nbsp; CAPTURE COMPLETE · PARTY FULL</div>
+    <h2 id="swap-title"></h2>
+    <p id="swap-help">Choose a slot to replace its monster, or release the new catch. The arena is paused while you decide.</p>
+    <div id="swap-options" class="slots"></div>
+    <button id="release-catch" type="button" autofocus>Release catch <kbd>Esc</kbd></button>
+  </dialog>
 `
 
 function el<T extends HTMLElement = HTMLElement>(id: string) { return document.getElementById(id) as T }
@@ -78,6 +86,8 @@ const hud = el('hud')
 const deploy = el<HTMLButtonElement>('deploy')
 let game: Game
 let renderedParty = ''
+const swap = el<HTMLDialogElement>('swap')
+let releaseAim: () => void
 let lockedOnce = false
 let pressed = false
 let dragMoved = false
@@ -94,19 +104,30 @@ function toast(text: string) {
 
 function drawHud() {
   if (!game.running) return
-  const key = game.party.join('/') + ':' + game.active
+  const notice = game.catchNotice
+  const showNotice = notice && notice.until > game.time
+  const catchNotice = el('catch-notice')
+  catchNotice.hidden = !showNotice || game.pendingCatch !== null
+  if (showNotice) {
+    catchNotice.dataset.tone = notice.tone
+    set('catch-notice', notice.text)
+  }
+  const newSlot = showNotice ? notice.slot : undefined
+  const key = game.party.join('/') + ':' + game.active + ':' + newSlot
   if (key !== renderedParty) {
     renderedParty = key
     el('slots').innerHTML = game.party.map((species, index) => {
       const live = index === game.active
       if (!species) return `<button type="button" class="slot empty" data-slot="${index}" aria-label="Slot ${index + 1}: empty"><span class="slot-num">${index + 1}</span><span class="portrait empty-portrait">+</span><span class="slot-copy"><strong>Empty link</strong><small>Catch to fill</small></span></button>`
       const m = roster[species]
-      return `<button type="button" class="slot ${live ? 'selected' : ''}" data-slot="${index}" aria-pressed="${live}" style="--element:${m.color}"><span class="slot-num">${index + 1}</span><span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small><b>${m.element}</b> · ${m.ammo}</small></span></button>`
+      const status = [live ? 'ACTIVE' : '', newSlot === index ? 'NEW' : ''].filter(Boolean).join(' · ')
+      return `<button type="button" class="slot ${live ? 'selected' : ''} ${newSlot === index ? 'new-link' : ''}" data-slot="${index}" aria-pressed="${live}" style="--element:${m.color}"><span class="slot-num">${index + 1}</span>${status ? `<span class="slot-flag">${status}</span>` : ''}<span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small><b>${m.element}</b> · ${m.ammo}</small></span></button>`
     }).join('')
     set('party-count', `${String(game.party.filter(Boolean).length).padStart(2, '0')} / 04 LINKED`)
     el('ability').style.setProperty('--element', roster[game.species].color)
     set('ability-icon', roster[game.species].glyph)
     set('ability-name', roster[game.species].ability)
+    set('ability-slot', `SLOT ${game.active + 1}`)
     const world = el('world')
     world.style.setProperty('--element', roster[game.species].color)
   }
@@ -127,6 +148,16 @@ function drawHud() {
   const remaining = game.cooldowns[game.active]
   set('ability-status', remaining ? `RECHARGING · ${Math.ceil(remaining)}s` : '●  READY')
   el('ability-fill').style.width = 100 * (1 - remaining / roster[game.species].cooldown) + '%'
+  if (game.pendingCatch && !swap.open) {
+    releaseAim()
+    set('swap-title', `Caught ${roster[game.pendingCatch].name}!`)
+    el('swap-options').innerHTML = game.party.map((species, index) => {
+      if (!species) return ''
+      const m = roster[species]
+      return `<button type="button" class="slot" data-slot="${index}" style="--element:${m.color}" aria-label="Replace ${m.name} in slot ${index + 1}"><span class="slot-num">${index + 1}</span><span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small>${index === game.active ? 'Active slot' : m.element}</small></span></button>`
+    }).join('')
+    swap.showModal()
+  }
 }
 
 function pause(mode: 'paused' | 'end') {
@@ -174,7 +205,33 @@ if (game!) {
   const canvas = game.renderer.domElement
   canvas.setAttribute('aria-label', 'Glimmerfields arena')
   const isLocked = () => document.pointerLockElement === canvas
-  const fallback = () => { if (game.running && !isLocked()) toast('Drag or use arrow keys to aim · tap to fire') }
+  const fallback = () => { if (game.playing && !isLocked()) toast('Drag or use arrow keys to aim · tap to fire') }
+  const requestAim = () => {
+    if (canvas.requestPointerLock) {
+      try {
+        const result = canvas.requestPointerLock()
+        if (result) void result.catch(fallback)
+      } catch { fallback() }
+    } else fallback()
+  }
+  releaseAim = () => {
+    pressed = lockedOnce = false
+    if (isLocked()) document.exitPointerLock()
+  }
+  const finishSwap = (replacement?: number) => {
+    game.resolveCatch(replacement)
+    if (game.pendingCatch) return
+    swap.close()
+    drawHud()
+    requestAim()
+  }
+
+  el('swap-options').addEventListener('click', event => {
+    const button = (event.target as Element).closest<HTMLElement>('[data-slot]')
+    if (button) finishSwap(Number(button.dataset.slot))
+  })
+  el('release-catch').addEventListener('click', () => finishSwap())
+  swap.addEventListener('cancel', event => { event.preventDefault(); finishSwap() })
 
   deploy.addEventListener('click', () => {
     if (game.dead) game.reset()
@@ -183,16 +240,11 @@ if (game!) {
     hud.hidden = false
     deploy.blur()
     drawHud()
-    if (canvas.requestPointerLock) {
-      try {
-        const result = canvas.requestPointerLock()
-        if (result) void result.catch(fallback)
-      } catch { fallback() }
-    } else fallback()
+    requestAim()
   })
   document.addEventListener('pointerlockchange', () => {
     if (isLocked()) lockedOnce = true
-    else if (lockedOnce && game.running) pause('paused')
+    else if (lockedOnce && game.playing) pause('paused')
   })
   document.addEventListener('pointerlockerror', fallback)
   el('pause').addEventListener('click', () => pause('paused'))
@@ -202,14 +254,14 @@ if (game!) {
   })
   canvas.addEventListener('contextmenu', event => event.preventDefault())
   canvas.addEventListener('pointerdown', event => {
-    if (!game.running) return
+    if (!game.playing) return
     if (event.button === 2) { game.capture(); return }
     if (event.button !== 0) return
     if (isLocked()) { game.firing = true; game.fire() }
     else { pressed = true; dragMoved = false; canvas.setPointerCapture(event.pointerId) }
   })
   document.addEventListener('pointermove', event => {
-    if (!game.running) return
+    if (!game.playing) return
     if (isLocked() || pressed) {
       if (pressed && (event.movementX || event.movementY)) dragMoved = true
       game.look(event.movementX, event.movementY)
@@ -218,18 +270,25 @@ if (game!) {
   document.addEventListener('pointerup', event => {
     if (event.button !== 0) return
     game.firing = false
-    if (game.running && pressed && !dragMoved) game.fire()
+    if (game.playing && pressed && !dragMoved) game.fire()
     pressed = false
   })
   document.addEventListener('pointercancel', () => { pressed = game.firing = false })
   canvas.addEventListener('wheel', event => {
-    if (!game.running || !event.deltaY) return
+    if (!game.playing || !event.deltaY) return
     event.preventDefault()
     game.cycle(event.deltaY > 0 ? 1 : -1)
   }, { passive: false })
   document.addEventListener('keydown', event => {
-    if (!game.running) return
     const code = event.code
+    if (swap.open) {
+      if (/^Digit[1-4]$/.test(code)) {
+        event.preventDefault()
+        if (!event.repeat) finishSwap(Number(code.at(-1)) - 1)
+      }
+      return
+    }
+    if (!game.playing) return
     if (code === 'Escape' || code === 'KeyP') { event.preventDefault(); pause('paused'); return }
     if (!/^(Key[WASDEQF]|Space|Arrow(Up|Down|Left|Right)|Digit[1-4])$/.test(code)) return
     event.preventDefault()
@@ -245,5 +304,5 @@ if (game!) {
     game.keys.delete(event.code)
     if (event.code === 'KeyF') game.firing = false
   })
-  window.addEventListener('blur', () => { if (game.running) pause('paused') })
+  window.addEventListener('blur', () => { if (game.playing) pause('paused') })
 }

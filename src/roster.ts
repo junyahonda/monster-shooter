@@ -19,10 +19,11 @@ export function catchChance(hp: number, maxHp: number) {
   return .1 + .86 * (1 - ratio) ** 1.45
 }
 
-export function addCatch(party: Party, species: Species, active: number) {
-  if (!Number.isInteger(active) || active < 0 || active >= party.length || !party[active]) return null
+export function addCatch(party: Party, species: Species, replacement?: number) {
+  if (replacement !== undefined && (!Number.isInteger(replacement) || !party[replacement])) return null
   const empty = party.indexOf(null)
-  const slot = empty < 0 ? active : empty
+  const slot = empty < 0 ? replacement : empty
+  if (slot === undefined) return null
   const replaced = party[slot]
   party[slot] = species
   return { slot, replaced }

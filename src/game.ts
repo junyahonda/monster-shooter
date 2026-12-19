@@ -8,6 +8,11 @@ const shotGeometry = new T.IcosahedronGeometry(1, 1)
 const ringGeometry = new T.TorusGeometry(1, .045, 5, 26)
 const limit = 33
 const maxSpheres = 5
+const sphereGravity = 4.4
+const sphereSpeed = 22
+const captureDuration = 1.36
+const captureColor = '#fff2b0'
+const missedSphere = 'Sphere missed · aim at the monster or move closer'
 
 type Wild = ReturnType<typeof makeCreature> & {
   species: Species; hp: number; maxHp: number; tag: HTMLDivElement
@@ -16,7 +21,7 @@ type Wild = ReturnType<typeof makeCreature> & {
 }
 type Shot = {
   mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; velocity: T.Vector3; life: number; kind: 'ammo' | 'sphere' | 'enemy'
-  species?: Species; hit: Set<Wild>; target?: Wild; shake?: number
+  species?: Species; hit: Set<Wild>; target?: Wild; shake?: number; trailTime?: number
 }
 type Burst = { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; age: number; duration: number; size: number }
 
@@ -36,6 +41,8 @@ export class Game {
   wave = 1
   inWave = 0
   running = false
+  pendingCatch: Species | null = null
+  catchNotice: { text: string; tone: 'success' | 'miss'; until: number; slot?: number } | null = null
   dead = false
   firing = false
   yaw = 0
@@ -79,6 +86,7 @@ export class Game {
   }
 
   get species() { return this.party[this.active] ?? 'pyro' }
+  get playing() { return this.running && this.pendingCatch === null }
 
   reset() {
     for (const monster of this.monsters) this.removeWild(monster)
@@ -88,6 +96,7 @@ export class Game {
     this.shots = []
     this.bursts = []
     this.party = startingParty()
+    this.pendingCatch = this.catchNotice = null
     this.cooldowns = [0, 0, 0, 0]
     this.active = this.score = this.caught = this.inWave = this.time = this.sphereTime = this.respawns = this.respawnTime = 0
     this.nextCapture = this.nextFire = this.recoil = this.lift = this.jumpSpeed = this.yaw = 0
@@ -123,11 +132,11 @@ export class Game {
   }
 
   jump() {
-    if (this.running && this.lift === 0) this.jumpSpeed = 6.6
+    if (this.playing && this.lift === 0) this.jumpSpeed = 6.6
   }
 
   fire() {
-    if (!this.running || this.time < this.nextFire) return
+    if (!this.playing || this.time < this.nextFire) return
     const species = this.species, def = roster[species]
     this.nextFire = this.time + def.rate
     this.recoil = 1
@@ -142,17 +151,20 @@ export class Game {
   }
 
   capture() {
-    if (!this.running || this.time < this.nextCapture) return
+    if (!this.playing || this.time < this.nextCapture) return
     if (!this.spheres) { this.message('No spheres · recharging'); return }
     this.nextCapture = this.time + .43
     if (this.spheres === maxSpheres) this.sphereTime = 0
     this.spheres--
     const direction = this.camera.getWorldDirection(new T.Vector3())
-    this.projectile('sphere', this.camera.position.clone().addScaledVector(direction, .7), direction.multiplyScalar(22), '#fff2b0', .17, 1.4)
+    const origin = this.camera.position.clone().addScaledVector(direction, .7)
+    const velocity = direction.multiplyScalar(sphereSpeed)
+    velocity.y += 1
+    this.projectile('sphere', origin, velocity, captureColor, .17, 1.4)
   }
 
   ability() {
-    if (!this.running || this.cooldowns[this.active] > 0) return
+    if (!this.playing || this.cooldowns[this.active] > 0) return
     const species = this.species, def = roster[species]
     this.cooldowns[this.active] = def.cooldown
     const radius = species === 'volt' ? 13 : species === 'cryo' ? 12 : 10
@@ -174,6 +186,34 @@ export class Game {
       }
       this.damage(m, { pyro: 35, aqua: 14, volt: 30, leaf: 17, cryo: 24 }[species])
     }
+  }
+
+  resolveCatch(replacement?: number) {
+    const species = this.pendingCatch
+    if (!species) return
+    if (replacement === undefined) {
+      this.pendingCatch = null
+      this.showCatchNotice(`Released ${roster[species].name} · party unchanged`, 'success')
+    } else if (this.linkCatch(species, replacement)) {
+      this.pendingCatch = null
+    }
+  }
+
+  private showCatchNotice(text: string, tone: 'success' | 'miss', slot?: number) {
+    if (tone === 'miss' && this.catchNotice?.tone === 'success' && this.catchNotice.until > this.time) return
+    this.catchNotice = { text, tone, slot, until: this.time + (tone === 'success' ? 4 : 2.3) }
+  }
+
+  private linkCatch(species: Species, replacement?: number) {
+    const result = addCatch(this.party, species, replacement)
+    if (!result) return false
+    this.cooldowns[result.slot] = 0
+    this.slot(this.active)
+    const name = roster[species].name
+    this.showCatchNotice(result.replaced
+      ? `${name} replaced ${roster[result.replaced].name} in slot ${result.slot + 1}`
+      : `Caught ${name}! Linked to slot ${result.slot + 1}`, 'success', result.slot)
+    return true
   }
 
   private resize() {
@@ -299,7 +339,7 @@ export class Game {
     for (const m of [...this.monsters]) {
       const dx = this.camera.position.x - m.x, dz = this.camera.position.z - m.z
       const distance = Math.hypot(dx, dz)
-      if (this.running && !m.pending) {
+      if (this.playing && !m.pending) {
         m.slow = Math.max(0, m.slow - dt)
         m.root = Math.max(0, m.root - dt)
         m.hurt = Math.max(0, m.hurt - dt)
@@ -349,34 +389,41 @@ export class Game {
         const t = shot.shake
         pos.x = m.x + Math.sin(t * 25) * .14 * Math.sin(t * 4) ** 2
         pos.y = height(m.x, m.z) + .27 + Math.max(0, .75 - t * 3) + Math.abs(Math.sin(t * 9)) * .12
+        pos.z = m.z
         shot.mesh.rotation.z = Math.sin(t * 23) * .39
+        if (Math.floor(t * 3) > Math.floor((t - dt) * 3)) this.burst(pos, captureColor, .7, .3)
         if (shot.life <= 0) {
           if (Math.random() < catchChance(m.hp, m.maxHp)) {
-            const result = addCatch(this.party, m.species, this.active)
-            if (result) {
-              this.cooldowns[result.slot] = 0
-              this.slot(this.active)
-              this.caught++
-              this.finishWild(m, true)
-              this.message(result.replaced
-                ? `Caught ${roster[m.species].name}! Replaced ${roster[result.replaced].name} in slot ${result.slot + 1}`
-                : `Caught ${roster[m.species].name}! Added to slot ${result.slot + 1}`)
-              this.burst(pos, '#fff2b0', 2.2, .52)
-              continue
+            this.caught++
+            this.finishWild(m, true)
+            this.burst(pos, roster[m.species].color, 2.2, .52)
+            if (!this.linkCatch(m.species)) {
+              this.pendingCatch = m.species
+              this.keys.clear()
+              this.firing = false
+              break
             }
+            continue
           }
           m.pending = false
           m.group.visible = true
           m.aggro = true
-          this.burst(pos, '#fff2b0', 1.0, .38)
-          this.message(`${roster[m.species].name} broke free · weaken it first`)
+          this.burst(pos, '#ff9c85', 1.0, .38)
+          this.showCatchNotice(`${roster[m.species].name} broke free · lower its HP for better odds`, 'miss')
         }
         continue
       }
-      if (shot.life <= 0) continue
+      if (shot.life <= 0) {
+        if (shot.kind === 'sphere') this.showCatchNotice(missedSphere, 'miss')
+        continue
+      }
       if (shot.kind === 'sphere') {
-        shot.velocity.y -= dt * 3.2
         shot.mesh.rotation.x += dt * 8
+        shot.trailTime = (shot.trailTime ?? 0) + dt
+        if (shot.trailTime >= .055) {
+          shot.trailTime -= .055
+          this.burst(pos, captureColor, .11, .24)
+        }
       }
       if (shot.species === 'leaf') {
         let nearest: Wild | undefined
@@ -395,6 +442,10 @@ export class Game {
       }
       const old = pos.clone()
       pos.addScaledVector(shot.velocity, dt)
+      if (shot.kind === 'sphere') {
+        pos.y -= sphereGravity * dt * dt / 2
+        shot.velocity.y -= sphereGravity * dt
+      }
       const segment = new T.Line3(old, pos)
       if (shot.kind === 'enemy') {
         const feet = this.camera.position.clone()
@@ -413,11 +464,10 @@ export class Game {
         for (const { m, point } of contacts) {
           if (shot.kind === 'sphere') {
             shot.target = m
-            shot.life = 1.36
+            shot.life = captureDuration
             m.pending = true
             m.group.visible = false
-            this.burst(point, '#fff2b0', .95, .32)
-            this.message('Sphere engaged…')
+            this.burst(point, captureColor, .95, .32)
             break
           }
           if (!shot.species) continue
@@ -440,7 +490,7 @@ export class Game {
         }
       }
       if (!shot.target && pos.y < height(pos.x, pos.z) + .08) shot.life = 0
-      if (shot.life <= 0 && shot.kind === 'sphere') this.message('Sphere missed · aim at a wild monster')
+      if (shot.life <= 0 && shot.kind === 'sphere') this.showCatchNotice(missedSphere, 'miss')
     }
     this.shots = this.shots.filter(shot => {
       if (shot.life > 0) return true
@@ -467,22 +517,23 @@ export class Game {
   private updateTags() {
     this.camera.updateMatrixWorld()
     for (const m of this.monsters) {
-      const projected = this.vec.set(m.x, m.group.position.y + 2.18, m.z).project(this.camera)
-      const visible = !m.pending && Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1 && projected.z > 0 && projected.z < 1 && this.camera.position.distanceTo(m.group.position) < 27
+      const projected = this.vec.set(m.x, m.group.position.y + (m.pending ? 1.18 : 2.18), m.z).project(this.camera)
+      const visible = Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1 && projected.z > 0 && projected.z < 1 && this.camera.position.distanceTo(m.group.position) < 27
       m.tag.hidden = !visible
       if (!visible) continue
       const hp = m.hp / m.maxHp
+      m.tag.classList.toggle('capturing', m.pending)
       m.tag.style.transform = `translate(${(projected.x * .5 + .5) * innerWidth}px,${(.5 - projected.y * .5) * innerHeight}px) translate(-50%,-100%)`
       m.tag.style.setProperty('--hp', String(hp))
       m.tag.classList.toggle('weak', hp < .4)
-      m.tag.lastElementChild!.textContent = hp < .4 ? `◈ ${Math.round(catchChance(m.hp, m.maxHp) * 100)}% catch` : ''
+      m.tag.lastElementChild!.textContent = m.pending ? '◈ Catching…' : hp < .4 ? `◈ ${Math.round(catchChance(m.hp, m.maxHp) * 100)}% catch` : ''
     }
   }
 
   private frame = (now: number) => {
     const dt = Math.min(.05, (now - (this.last || now)) / 1000)
     this.last = now
-    if (this.running) {
+    if (this.playing) {
       this.time += dt
       this.sphereTime += dt
       if (this.sphereTime >= 9) {
@@ -506,8 +557,8 @@ export class Game {
       this.updateShots(dt)
       this.recoil = Math.max(0, this.recoil - dt * 7.4)
     }
-    this.updateWild(dt, this.running ? this.time : this.time === 0 ? now / 1000 : this.time)
-    if (this.running) {
+    this.updateWild(dt, this.playing ? this.time : this.time === 0 ? now / 1000 : this.time)
+    if (this.playing) {
       this.bursts = this.bursts.filter(burst => {
         burst.age += dt
         const progress = burst.age / burst.duration

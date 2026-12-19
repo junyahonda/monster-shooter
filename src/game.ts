@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { ammoHitRadiusSquared, piercingLaunch, targetDepth } from './aim'
 import { height, makeArena, makeCreature, makeGun } from './art'
 import { addCatch, catchChance, nextSlot, roster, startingParty } from './roster'
 import type { Sound } from './audio'
@@ -6,7 +7,19 @@ import type { Species } from './roster'
 
 const worldUp = new T.Vector3(0, 1, 0)
 const shotGeometry = new T.IcosahedronGeometry(1, 1)
+const dropGeometry = new T.SphereGeometry(1, 10, 7)
+const leafGeometry = new T.SphereGeometry(1, 6, 4)
+const shardGeometry = new T.OctahedronGeometry(1)
+const shotAxis = new T.Vector3(0, 0, 1)
 const ringGeometry = new T.TorusGeometry(1, .045, 5, 26)
+const ammo = {
+  pyro: { geometry: shotGeometry, shape: [.12, .12, .34], tail: 1.55, kick: .70, speed: 36, spread: [0] },
+  aqua: { geometry: dropGeometry, shape: [.105, .105, .18], tail: .65, kick: 1, speed: 36, spread: [-.08, 0, .08] },
+  volt: { geometry: shardGeometry, shape: [.075, .075, .62], tail: 1.25, kick: .76, speed: 55, spread: [0] },
+  leaf: { geometry: leafGeometry, shape: [.18, .065, .26], tail: .85, kick: .60, speed: 36, spread: [0] },
+  cryo: { geometry: shardGeometry, shape: [.145, .145, .43], tail: .75, kick: 1.16, speed: 36, spread: [0] },
+} as const
+const ammoLife = 1.3
 const limit = 33
 const maxSpheres = 5
 
@@ -20,6 +33,7 @@ type Shot = {
   species?: Species; hit: Set<Wild>; target?: Wild; shake?: number
 }
 type Burst = { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; age: number; duration: number; size: number }
+type DamageNumber = { node: HTMLDivElement; target: Wild; element: Species; amount: number; position: T.Vector3; age: number; offset: number }
 
 export class Game {
   readonly camera = new T.PerspectiveCamera(63, 1, .05, 170)
@@ -46,12 +60,16 @@ export class Game {
   private nextFire = 0
   private nextCapture = 0
   private recoil = 0
+  private flashTime = 0
+  private readonly flash = new T.Mesh(shardGeometry, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false }))
+  private readonly flashCore = new T.Mesh(shardGeometry, new T.MeshBasicMaterial({ color: '#fff7da', transparent: true, depthWrite: false, toneMapped: false }))
   private lift = 0
   private jumpSpeed = 0
   private last = 0
   private monsters: Wild[] = []
   private shots: Shot[] = []
   private bursts: Burst[] = []
+  private damageNumbers: DamageNumber[] = []
   private respawns = 0
   private respawnTime = 0
   private readonly vec = new T.Vector3()
@@ -60,7 +78,7 @@ export class Game {
   constructor(
     mount: HTMLElement, private readonly tags: HTMLElement,
     private readonly updateHud: () => void, private readonly message: (value: string) => void,
-    private readonly feedback: (kind: 'hit' | 'hurt' | 'end') => void,
+    private readonly feedback: (kind: 'hit' | 'defeat' | 'hurt' | 'end') => void,
     private readonly sound: (...sound: Sound) => void,
   ) {
     this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
@@ -73,6 +91,11 @@ export class Game {
     this.scene.add(this.camera)
     this.camera.rotation.order = 'YXZ'
     this.camera.add(this.gun.group)
+    this.flash.position.z = -.19
+    this.flashCore.scale.set(.44, .44, 1.12)
+    this.flashCore.renderOrder = 1
+    this.flash.add(this.flashCore)
+    this.gun.muzzle.add(this.flash)
     makeArena(this.scene)
     this.reset()
     this.resize()
@@ -86,13 +109,15 @@ export class Game {
     for (const monster of this.monsters) this.removeWild(monster)
     for (const shot of this.shots) this.removeShot(shot)
     for (const burst of this.bursts) { burst.mesh.removeFromParent(); burst.mesh.material.dispose() }
+    for (const { node } of this.damageNumbers) node.remove()
     this.monsters = []
     this.shots = []
     this.bursts = []
+    this.damageNumbers = []
     this.party = startingParty()
     this.cooldowns = [0, 0, 0, 0]
     this.active = this.score = this.caught = this.inWave = this.time = this.sphereTime = this.respawns = this.respawnTime = 0
-    this.nextCapture = this.nextFire = this.recoil = this.lift = this.jumpSpeed = this.yaw = 0
+    this.nextCapture = this.nextFire = this.recoil = this.flashTime = this.lift = this.jumpSpeed = this.yaw = 0
     this.hp = 100
     this.spheres = maxSpheres
     this.wave = 1
@@ -130,18 +155,30 @@ export class Game {
 
   fire() {
     if (!this.running || this.time < this.nextFire) return
-    const species = this.species, def = roster[species]
+    const species = this.species, def = roster[species], profile = ammo[species]
     this.nextFire = this.time + def.rate
-    this.recoil = 1
-    const direction = this.camera.getWorldDirection(new T.Vector3())
-    const muzzle = this.gun.group.localToWorld(new T.Vector3(0, .03, -.67))
-    for (const spread of species === 'aqua' ? [-.08, 0, .08] : [0]) {
-      const velocity = direction.clone().applyAxisAngle(worldUp, spread)
-      const aim = this.camera.position.clone().addScaledVector(velocity, 10).sub(muzzle).normalize()
-      this.projectile('ammo', muzzle, aim.multiplyScalar(species === 'volt' ? 55 : 36), def.color, species === 'cryo' ? .14 : .10, 1.3, species)
-    }
-    this.burst(muzzle, def.color, .2, .16)
+    this.recoil = profile.kick
+    this.flashTime = .095
+    this.flash.material.color.set(def.color)
     this.sound('shot', species)
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
+    const direction = this.camera.getWorldDirection(new T.Vector3())
+    const ray = new T.Ray(this.camera.position, direction)
+    if (species === 'cryo') {
+      const { origin, velocity } = piercingLaunch(ray, profile.speed)
+      this.projectile('ammo', origin, velocity, def.color, 1, ammoLife, species)
+      return
+    }
+    const muzzle = this.gun.muzzle.getWorldPosition(new T.Vector3())
+    let depth = profile.speed * ammoLife
+    for (const m of this.monsters) {
+      if (!m.pending) depth = targetDepth(ray, this.monsterCenter(m, this.vec), depth)
+    }
+    for (const spread of profile.spread) {
+      const velocity = direction.clone().applyAxisAngle(worldUp, spread).multiplyScalar(depth)
+        .add(this.camera.position).sub(muzzle).normalize().multiplyScalar(profile.speed)
+      this.projectile('ammo', muzzle, velocity, def.color, 1, ammoLife, species)
+    }
   }
 
   capture() {
@@ -226,13 +263,32 @@ export class Game {
     }
   }
 
+  private monsterCenter(m: Wild, out: T.Vector3) {
+    return out.set(m.x, m.group.position.y + 1.02, m.z)
+  }
+
   private damage(m: Wild, amount: number, element?: Species) {
     if (m.pending || m.hp <= 0) return
+    const dealt = Math.min(m.hp, amount)
     m.hp = Math.max(0, m.hp - amount)
     m.aggro = true
     if (element) {
       m.hurt = .19
-      this.feedback('hit')
+      const recent = this.damageNumbers.find(number => number.target === m && number.element === element && number.age < .10)
+      if (recent) {
+        recent.amount += dealt
+        recent.node.textContent = String(Math.ceil(recent.amount))
+      } else {
+        const node = document.createElement('div')
+        node.className = 'damage-number'
+        node.style.color = roster[element].color
+        node.textContent = String(Math.ceil(dealt))
+        this.tags.append(node)
+        const previous = this.damageNumbers.find(number => number.target === m)
+        const offset = previous?.offset === 1 ? -1 : 1
+        this.damageNumbers.unshift({ node, target: m, element, amount: dealt, position: this.monsterCenter(m, new T.Vector3()), age: 0, offset })
+      }
+      this.feedback(m.hp === 0 ? 'defeat' : 'hit')
       this.sound('hit', element)
     }
     if (m.hp === 0) this.finishWild(m, false)
@@ -255,12 +311,20 @@ export class Game {
       material = new T.MeshBasicMaterial({ color })
       this.shotMaterials.set(color, material)
     }
-    const mesh = new T.Mesh(shotGeometry, material)
+    const profile = species && ammo[species]
+    const mesh = new T.Mesh(profile ? profile.geometry : shotGeometry, material)
     mesh.position.copy(position)
     mesh.scale.setScalar(size)
     if (kind !== 'sphere') {
-      mesh.scale.z *= kind === 'enemy' ? 1.3 : 2.9
-      mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), velocity.clone().normalize())
+      if (profile) {
+        const [x, y, z] = profile.shape
+        mesh.scale.set(x, y, z)
+        const tail = new T.Mesh(shardGeometry, new T.MeshBasicMaterial({ color, transparent: true, opacity: .47, depthWrite: false }))
+        tail.scale.set(.67, .67, profile.tail)
+        tail.position.z = -profile.tail - .35
+        mesh.add(tail)
+      } else mesh.scale.z *= 1.3
+      mesh.quaternion.setFromUnitVectors(shotAxis, velocity.clone().normalize())
     } else {
       const band = new T.Mesh(ringGeometry, new T.MeshBasicMaterial({ color: '#243c56' }))
       band.rotation.x = Math.PI / 2
@@ -401,8 +465,9 @@ export class Game {
         if (nearest) {
           const speed = shot.velocity.length()
           shot.velocity.lerp(this.vec.set(nearest.x, nearest.group.position.y + 1, nearest.z).sub(pos).normalize().multiplyScalar(speed), Math.min(1, dt * 9))
-          shot.mesh.quaternion.setFromUnitVectors(this.vec.set(0, 0, 1), shot.velocity.clone().normalize())
+          shot.mesh.quaternion.setFromUnitVectors(shotAxis, shot.velocity.clone().normalize())
         }
+        shot.mesh.rotateZ(dt * 15)
       }
       const old = pos.clone()
       pos.addScaledVector(shot.velocity, dt)
@@ -417,9 +482,9 @@ export class Game {
       } else {
         const contacts = this.monsters.flatMap(m => {
           if (m.pending || shot.hit.has(m)) return []
-          const center = new T.Vector3(m.x, m.group.position.y + 1.02, m.z)
+          const center = this.monsterCenter(m, this.vec)
           const point = segment.closestPointToPoint(center, true, new T.Vector3())
-          return point.distanceToSquared(center) < (shot.kind === 'sphere' ? 1.02 : .78) ? [{ m, point }] : []
+          return point.distanceToSquared(center) < (shot.kind === 'sphere' ? 1.02 : ammoHitRadiusSquared) ? [{ m, point }] : []
         }).sort((a, b) => a.point.distanceToSquared(old) - b.point.distanceToSquared(old))
         for (const { m, point } of contacts) {
           if (shot.kind === 'sphere') {
@@ -468,8 +533,8 @@ export class Game {
 
   private removeShot(shot: Shot) {
     shot.mesh.removeFromParent()
-    const band = shot.mesh.children[0]
-    if (band instanceof T.Mesh && band.material instanceof T.MeshBasicMaterial) band.material.dispose()
+    const detail = shot.mesh.children[0]
+    if (detail instanceof T.Mesh && detail.material instanceof T.MeshBasicMaterial) detail.material.dispose()
   }
 
   private projectileArc(a: T.Vector3, b: T.Vector3) {
@@ -494,6 +559,25 @@ export class Game {
       m.tag.classList.toggle('weak', hp < .4)
       m.tag.lastElementChild!.textContent = hp < .4 ? `◈ ${Math.round(catchChance(m.hp, m.maxHp) * 100)}% catch` : ''
     }
+  }
+
+  private updateDamageNumbers(dt: number) {
+    this.damageNumbers = this.damageNumbers.filter(number => {
+      number.age += dt
+      const progress = number.age / .75
+      if (progress >= 1) { number.node.remove(); return false }
+      const projected = this.vec.copy(number.position)
+      projected.y += .4 + .78 * progress
+      projected.project(this.camera)
+      number.node.hidden = projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1
+      if (!number.node.hidden) {
+        const x = (projected.x * .5 + .5) * innerWidth + number.offset * (19 + 20 * progress)
+        const y = (.5 - projected.y * .5) * innerHeight
+        number.node.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`
+        number.node.style.opacity = String(Math.min(1, (1 - progress) * 2.8))
+      }
+      return true
+    })
   }
 
   private frame = (now: number) => {
@@ -521,7 +605,7 @@ export class Game {
         }
       }
       this.updateShots(dt)
-      this.recoil = Math.max(0, this.recoil - dt * 7.4)
+      this.recoil *= Math.exp(-dt * 15)
     }
     this.updateWild(dt, this.running ? this.time : this.time === 0 ? now / 1000 : this.time)
     if (this.running) {
@@ -540,13 +624,22 @@ export class Game {
     }
     const t = this.time
     const side = T.MathUtils.clamp(this.camera.aspect * .255, .20, .64)
-    this.gun.group.position.set(side + Math.sin(t * 5) * .012, -.46 + Math.sin(t * 4) * .008, -1.13 + this.recoil * .15)
+    this.gun.group.position.set(side + Math.sin(t * 5) * .012, -.46 + Math.sin(t * 4) * .008 + this.recoil * .045, -1.13 + this.recoil * .22)
     this.gun.group.scale.setScalar(.90)
-    this.gun.group.rotation.set(.065 + this.recoil * .20, .25, -.10)
+    this.gun.group.rotation.set(.065 + this.recoil * .26, .25, -.10 - this.recoil * .055)
     this.gun.core.emissiveIntensity = .71 + this.recoil * 1.2 + Math.sin(t * 3.8) * .08
     this.gun.group.visible = this.running
     this.tags.hidden = !this.running
-    if (this.running) this.updateTags()
+    this.flash.visible = this.flashTime > 0
+    if (this.running) {
+      const intensity = this.flashTime / .095
+      this.flash.scale.set(.08 + .17 * intensity, .08 + .17 * intensity, .19 + .17 * intensity)
+      this.flash.material.opacity = .88 * intensity
+      this.flashCore.material.opacity = intensity
+      this.flashTime = Math.max(0, this.flashTime - dt)
+      this.updateTags()
+      this.updateDamageNumbers(dt)
+    }
     this.updateHud()
     this.renderer.render(this.scene, this.camera)
     requestAnimationFrame(this.frame)

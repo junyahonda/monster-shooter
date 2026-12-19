@@ -218,12 +218,14 @@ if (game!) {
     pressed = lockedOnce = false
     if (isLocked()) document.exitPointerLock()
   }
-  const finishSwap = (replacement?: number) => {
+  const finishSwap = (replacement?: number, resume = true) => {
     game.resolveCatch(replacement)
     if (game.pendingCatch) return
     swap.close()
-    drawHud()
-    requestAim()
+    if (resume) {
+      drawHud()
+      requestAim()
+    } else pause('paused')
   }
 
   el('swap-options').addEventListener('click', event => {
@@ -231,7 +233,7 @@ if (game!) {
     if (button) finishSwap(Number(button.dataset.slot))
   })
   el('release-catch').addEventListener('click', () => finishSwap())
-  swap.addEventListener('cancel', event => { event.preventDefault(); finishSwap() })
+  swap.addEventListener('cancel', event => { event.preventDefault(); finishSwap(undefined, false) })
 
   deploy.addEventListener('click', () => {
     if (game.dead) game.reset()

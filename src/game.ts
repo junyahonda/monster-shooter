@@ -33,6 +33,12 @@ const abilities = {
   solar: { radius: 14, damage: 55 },
 } as const
 const isPiercing = (species: Species) => species === 'cryo' || species === 'solar'
+function applyBurn(monster: Wild, duration: number, damagePerSecond: number) {
+  if (monster.burn > 0 && damagePerSecond < monster.burnDamage) return
+  monster.burn = damagePerSecond === monster.burnDamage ? Math.max(monster.burn, duration) : duration
+  monster.burnDamage = damagePerSecond
+}
+
 const ammoLife = 1.3
 const limit = 33
 const warningMaterial = new T.MeshBasicMaterial({ color: '#ffb047', transparent: true, depthWrite: false, toneMapped: false })
@@ -228,8 +234,7 @@ export class Game {
       if (distance > radius) continue
       if (species === 'volt' || species === 'cryo' || species === 'leaf') m.root = species === 'volt' ? 2.1 : 4
       if (species === 'pyro' || species === 'solar') {
-        m.burn = species === 'solar' ? 4 : 3
-        m.burnDamage = (species === 'solar' ? 9 : 5.5) * multiplier
+        applyBurn(m, species === 'solar' ? 4 : 3, (species === 'solar' ? 9 : 5.5) * multiplier)
       }
       if ((species === 'aqua' || species === 'plasma') && distance > .1) {
         const push = species === 'aqua' ? 3 : -T.MathUtils.clamp(distance - 1.5, 0, 4)
@@ -654,10 +659,7 @@ export class Game {
           if (!shot.species) continue
           shot.hit.add(m)
           this.burst(point, roster[shot.species].color, .62, .24)
-          if (shot.species === 'pyro') {
-            m.burn = 1.4
-            m.burnDamage = 5.5 * shot.levelMultiplier
-          }
+          if (shot.species === 'pyro') applyBurn(m, 1.4, 5.5 * shot.levelMultiplier)
           if (shot.species === 'aqua') m.slow = 2.2
           if (shot.species === 'cryo') m.slow = 1.1
           this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species), shot.species)

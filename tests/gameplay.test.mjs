@@ -111,3 +111,31 @@ test('the firing slot level scales both launched ammo and ability damage', t => 
   assert.equal(damage.mock.calls[0].arguments[1], 35 * 1.2)
   assert.equal(target.burnDamage, 5.5 * 1.2)
 })
+
+test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Flare', () => {
+  const target = wild('leaf', 100)
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  game.vec = new Vector3()
+  game.damage = () => {}
+  addCatch(game.party, 'solar')
+  game.slot(2)
+  game.ability()
+  assert.deepEqual([target.burn, target.burnDamage], [4, 9])
+
+  const mesh = new Group()
+  mesh.position.set(-1, 1.02, 0)
+  game.shots.push({ mesh, kind: 'ammo', species: 'pyro', velocity: new Vector3(36, 0, 0),
+    levelMultiplier: 1, damage: 13, hit: new Set(), life: 1 })
+  game.updateShots(.05)
+  assert.equal(game.shots.length, 0)
+  assert.deepEqual([target.burn, target.burnDamage], [4, 9])
+
+  game.slot(0)
+  game.ability()
+  assert.deepEqual([target.burn, target.burnDamage], [4, 9])
+  target.burn = 0
+  game.cooldowns[0] = 0
+  game.ability()
+  assert.deepEqual([target.burn, target.burnDamage], [3, 5.5])
+})

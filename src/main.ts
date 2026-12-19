@@ -33,7 +33,7 @@ app.innerHTML = `
       <div class="wave"><span>WAVE</span><strong id="wave">01 / 04</strong><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
       <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button class="sound-toggle" id="hud-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M" title="Toggle sound (M)">SFX</button><button id="pause" aria-label="Pause" title="Pause (Esc or P)">Ⅱ</button></div>
     </header>
-    <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+    <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b><svg id="hit-marker" viewBox="0 0 40 40"><path d="m8 8 6 6m12 12 6 6m0-24-6 6M14 26l-6 6"/></svg></div>
     <div id="hurt" aria-hidden="true"></div>
     <div id="toast" role="status"></div>
     <footer class="hud-bottom">
@@ -222,7 +222,7 @@ function pause(mode: 'paused' | 'end', announce = true) {
   }
   clearTimeout(toastTimer)
   el('toast').classList.remove('show')
-  el('crosshair').classList.remove('hit')
+  el('crosshair').classList.remove('hit', 'defeat')
   el('hurt').classList.remove('flash')
   hud.hidden = true
   screen.hidden = false
@@ -239,12 +239,14 @@ function pause(mode: 'paused' | 'end', announce = true) {
   if (document.hasFocus()) deploy.focus({ preventScroll: true })
 }
 
-function feedback(kind: 'hit' | 'hurt' | 'end') {
+function feedback(kind: 'hit' | 'defeat' | 'hurt' | 'end') {
   if (kind === 'end') { pause('end'); return }
-  if (kind === 'hit') {
-    el('crosshair').classList.add('hit')
+  if (kind === 'hit' || kind === 'defeat') {
+    const crosshair = el('crosshair')
+    crosshair.classList.add('hit')
+    if (kind === 'defeat') crosshair.classList.add('defeat')
     clearTimeout(hitTimer)
-    hitTimer = window.setTimeout(() => el('crosshair').classList.remove('hit'), 175)
+    hitTimer = window.setTimeout(() => crosshair.classList.remove('hit', 'defeat'), 190)
   } else {
     audio.play('hurt')
     el('hurt').classList.add('flash')

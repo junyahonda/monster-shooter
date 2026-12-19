@@ -228,5 +228,8 @@ export function makeGun() {
   shape(group, box, navy, 0, .17, -.39, .065, .18, .14)
   shape(group, box, core, 0, .264, -.39, .041, .032, .09)
   group.traverse(o => { if (o instanceof T.Mesh) { o.castShadow = false; o.receiveShadow = false } })
-  return { group, core }
+  const muzzle = new T.Group()
+  muzzle.position.set(0, .01, -.68)
+  group.add(muzzle)
+  return { group, core, muzzle }
 }

@@ -22,6 +22,9 @@ Open the displayed URL and select **Enter the reserve**.
 | 1–4 / Scroll | Switch your active slot |
 | Q | Use your active ability |
 | Escape / P | Pause |
+| M | Mute / unmute sound |
+
+Click **Resume expedition** to return from pause. The start and pause menus include SFX volume and mouse sensitivity; those settings and mute are saved in the browser.
 
 If pointer lock is unavailable, drag the arena or use the arrow keys to aim; click without dragging or press F to fire. Hover the crosshair near a weakened monster and read the catch chance over its head. Spheres regenerate over time and defeated monsters refund one.
 

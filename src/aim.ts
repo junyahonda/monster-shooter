@@ -8,8 +8,8 @@ function depthAlong(ray: Ray, point: Vector3) {
     + (point.z - ray.origin.z) * ray.direction.z
 }
 
-export function piercingOrigin(ray: Ray, muzzle: Vector3, out: Vector3) {
-  return ray.at(Math.max(0, depthAlong(ray, muzzle)), out)
+export function piercingLaunch(ray: Ray, speed: number) {
+  return { origin: ray.origin, velocity: ray.direction.clone().multiplyScalar(speed) }
 }
 
 export function targetDepth(ray: Ray, center: Vector3, range: number) {

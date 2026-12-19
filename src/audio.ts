@@ -1,0 +1,140 @@
+import type { Species } from './roster'
+
+type Voice = [wave: OscillatorType | 'noise', start: number, end: number, length: number, gain: number, delay?: number]
+type ElementSfx = 'shot' | 'hit' | 'ability'
+type CommonSfx = 'throw' | 'engage' | 'caught' | 'escaped' | 'miss' | 'hurt' | 'switch' | 'resume' | 'pause' | 'end' | 'toggle'
+export type Sound = [kind: ElementSfx, element: Species] | [kind: CommonSfx]
+
+const elements: Record<Species, Record<ElementSfx, Voice[]>> = {
+  pyro: {
+    shot: [['triangle', 238, 91, .15, .22], ['noise', 1500, 380, .12, .23]],
+    hit: [['triangle', 155, 66, .09, .18], ['noise', 950, 340, .08, .16]],
+    ability: [['sawtooth', 100, 48, .36, .13], ['noise', 1900, 280, .38, .28]],
+  },
+  aqua: {
+    shot: [['sine', 370, 660, .08, .23], ['sine', 530, 160, .12, .17, .04], ['noise', 700, 380, .11, .15]],
+    hit: [['sine', 430, 112, .10, .23], ['noise', 840, 500, .08, .16]],
+    ability: [['sine', 245, 390, .22, .25], ['sine', 330, 525, .29, .22, .10], ['noise', 390, 1200, .38, .21]],
+  },
+  volt: {
+    shot: [['square', 720, 165, .10, .13], ['square', 930, 320, .07, .10, .04]],
+    hit: [['square', 340, 59, .085, .13], ['noise', 2500, 900, .05, .16]],
+    ability: [['sawtooth', 160, 620, .16, .16], ['square', 920, 150, .30, .17, .12], ['noise', 2700, 650, .22, .26, .12]],
+  },
+  leaf: {
+    shot: [['triangle', 380, 195, .075, .20], ['noise', 1150, 640, .16, .25]],
+    hit: [['triangle', 212, 92, .08, .22], ['noise', 620, 285, .12, .19]],
+    ability: [['noise', 500, 1700, .33, .26], ['triangle', 190, 108, .26, .18, .08], ['triangle', 280, 138, .23, .13, .18]],
+  },
+  cryo: {
+    shot: [['sine', 1120, 840, .15, .20], ['triangle', 1700, 1250, .10, .12], ['noise', 2800, 1800, .09, .13]],
+    hit: [['sine', 1360, 940, .14, .13], ['noise', 3000, 1300, .10, .18]],
+    ability: [['triangle', 520, 490, .30, .17], ['sine', 783, 748, .30, .19, .09], ['sine', 1174, 1090, .33, .14, .17], ['noise', 2500, 1450, .38, .15]],
+  },
+}
+
+const common: Record<CommonSfx, Voice[]> = {
+  throw: [['sine', 180, 720, .16, .23], ['noise', 470, 1450, .18, .19]],
+  engage: [['triangle', 610, 320, .085, .18], ['sine', 510, 730, .11, .20, .10]],
+  caught: [['triangle', 523, 523, .18, .24], ['triangle', 659, 659, .19, .22, .105], ['triangle', 784, 784, .20, .22, .21], ['sine', 1047, 1047, .35, .23, .315]],
+  escaped: [['triangle', 390, 190, .15, .20], ['triangle', 270, 100, .20, .20, .13]],
+  miss: [['triangle', 240, 90, .10, .13]],
+  hurt: [['sawtooth', 116, 49, .16, .16], ['noise', 310, 90, .15, .17]],
+  switch: [['triangle', 360, 600, .085, .16]],
+  resume: [['triangle', 330, 490, .12, .19], ['sine', 540, 710, .14, .16, .07]],
+  pause: [['triangle', 440, 230, .13, .17]],
+  end: [['triangle', 330, 220, .22, .2], ['triangle', 196, 98, .32, .16, .15]],
+  toggle: [['sine', 510, 710, .11, .20]],
+}
+
+export class Sfx {
+  private context?: AudioContext
+  private master?: GainNode
+  private noise?: AudioBuffer
+  private level = .65
+  private lastHit = -Infinity
+  private lastHurt = -Infinity
+  private active = new Set<AudioScheduledSourceNode>()
+  private readonly createContext: () => AudioContext
+
+  constructor(createContext = () => new AudioContext()) { this.createContext = createContext }
+
+  async unlock() {
+    try {
+      if (!this.context) {
+        const context = this.createContext()
+        const master = context.createGain()
+        const compressor = context.createDynamicsCompressor()
+        master.gain.value = this.level
+        master.connect(compressor).connect(context.destination)
+        this.master = master
+        this.context = context
+      }
+      if (this.context.state !== 'running') await this.context.resume()
+    } catch {
+      // Audio is optional if the browser blocks it.
+    }
+  }
+
+  setLevel(volume: number, muted: boolean) {
+    this.level = muted ? 0 : volume
+    if (this.context && this.master) this.master.gain.setTargetAtTime(this.level, this.context.currentTime, .012)
+  }
+
+  stop() {
+    for (const source of this.active) source.stop()
+    this.active.clear()
+  }
+
+  play(...sound: Sound) {
+    const [kind] = sound
+    const ctx = this.context
+    if (!ctx || !this.master || ctx.state !== 'running' || !this.level) return
+    const now = ctx.currentTime
+    if (kind === 'hit') {
+      if (now - this.lastHit < .045) return
+      this.lastHit = now
+    } else if (kind === 'hurt') {
+      if (now - this.lastHurt < .22) return
+      this.lastHurt = now
+    }
+    const voices = sound.length === 2 ? elements[sound[1]][sound[0]] : common[sound[0]]
+    for (const [wave, from, to, length, level, delay = 0] of voices) {
+      const start = now + delay
+      const end = start + length
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(.001, start)
+      gain.gain.exponentialRampToValueAtTime(level, start + .008)
+      gain.gain.exponentialRampToValueAtTime(.001, end)
+      gain.connect(this.master)
+      let source: AudioScheduledSourceNode
+      let filter: BiquadFilterNode | undefined
+      if (wave === 'noise') {
+        if (!this.noise) {
+          this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+          const samples = this.noise.getChannelData(0)
+          for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
+        }
+        const buffer = ctx.createBufferSource()
+        buffer.buffer = this.noise
+        filter = ctx.createBiquadFilter()
+        filter.type = 'bandpass'
+        filter.frequency.setValueAtTime(from, start)
+        filter.frequency.exponentialRampToValueAtTime(to, end)
+        buffer.connect(filter).connect(gain)
+        source = buffer
+      } else {
+        const oscillator = ctx.createOscillator()
+        oscillator.type = wave
+        oscillator.frequency.setValueAtTime(from, start)
+        oscillator.frequency.exponentialRampToValueAtTime(to, end)
+        oscillator.connect(gain)
+        source = oscillator
+      }
+      this.active.add(source)
+      source.onended = () => { this.active.delete(source); source.disconnect(); filter?.disconnect(); gain.disconnect() }
+      source.start(start)
+      source.stop(end)
+    }
+  }
+}

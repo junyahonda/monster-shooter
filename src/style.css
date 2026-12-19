@@ -56,6 +56,15 @@ h1 span { color: #87dcca; }
 .brief > div { display: grid; flex: 0 0 33px; height: 33px; place-items: center; border-radius: 6px; background: #e7f4d61b; color: #a8ebd0; }
 .brief strong { font-size: 14px; }
 .brief p { margin: 4px 0 0; color: #b5cfc4; font-size: 12px; line-height: 1.45; }
+.field-settings { border-top: 1px solid var(--line); padding: 11px 0 9px; }
+.field-settings .field-header { border: 0; padding-bottom: 5px; gap: 6px; letter-spacing: .08em; }
+.field-settings label { display: flex; justify-content: space-between; gap: 6px; color: var(--paper); font-size: 12px; margin-top: 6px; }
+.field-settings output { color: var(--muted); font: 700 11px var(--mono); }
+.field-settings input { display: block; width: 100%; margin: 3px 0 0; accent-color: var(--gold); }
+.sound-toggle { border: 1px solid #fff6d74d; border-radius: 4px; padding: 4px 5px; background: #fff6d713; color: var(--gold); font: 800 9px var(--mono); white-space: nowrap; }
+.sound-toggle:hover { background: #fff6d744; }
+.sound-toggle[aria-pressed="true"] { color: var(--muted); }
+#hud-mute[aria-pressed="true"] { text-decoration: line-through; }
 .screen-footer { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 15px; color: var(--muted); }
 .screen-footer b { margin-left: 8px; }
 

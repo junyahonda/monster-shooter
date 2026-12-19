@@ -207,6 +207,7 @@ function clearPointer() {
 
 function pause(mode: 'paused' | 'end', announce = true) {
   if (aimMode === 'menu') return
+  const won = mode === 'end' && game.result === 'won'
   aimMode = 'menu'
   lockAttempt++
   game.running = false
@@ -214,8 +215,11 @@ function pause(mode: 'paused' | 'end', announce = true) {
   game.firing = mouseFiring = false
   clearPointer()
   if (document.pointerLockElement === game.renderer.domElement) document.exitPointerLock()
-  audio.stop()
-  if (announce) audio.play(mode === 'end' ? 'end' : 'pause')
+  if (mode === 'end' && announce) audio.finishRun(won)
+  else {
+    audio.stop()
+    if (announce) audio.play('pause')
+  }
   clearTimeout(toastTimer)
   el('toast').classList.remove('show')
   el('crosshair').classList.remove('hit')
@@ -224,7 +228,6 @@ function pause(mode: 'paused' | 'end', announce = true) {
   screen.hidden = false
   deploy.disabled = false
   if (mode === 'end') {
-    const won = game.result === 'won'
     el('headline').innerHTML = won ? 'RESERVE<br><em>SECURED</em><span>.</span>' : 'SUIT<br><em>OFFLINE</em><span>.</span>'
     set('description', `${won ? 'Apex encounter cleared' : `Reached wave ${game.wave} of ${waves.length}`} · ${game.caught} caught · ${game.score} score.`)
     set('deploy-label', 'Start a new run')

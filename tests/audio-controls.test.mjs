@@ -65,6 +65,24 @@ test('the five elements each schedule different shots, impacts, and abilities', 
   }
 })
 
+test('victory lets the confirming hit and capture sounds finish, but defeat stops gameplay sounds', async () => {
+  const { context, voices } = mockAudio()
+  const sfx = new Sfx(() => context)
+  await sfx.unlock()
+  sfx.play('hit', 'pyro')
+  sfx.play('caught')
+  const confirmingVoices = [...voices]
+  const scheduledEnds = confirmingVoices.map(voice => voice.stopAt)
+  assert.ok(scheduledEnds.length > 0 && scheduledEnds.every(time => time > context.currentTime))
+  sfx.finishRun(true)
+  assert.deepEqual(confirmingVoices.map(voice => voice.stopAt), scheduledEnds)
+  assert.ok(voices.length > confirmingVoices.length)
+  const victoryVoices = [...voices]
+  sfx.finishRun(false)
+  assert.ok(victoryVoices.every(voice => voice.stopAt === undefined))
+  assert.ok(voices.length > victoryVoices.length)
+})
+
 function mockAudio() {
   const voices = [], levels = []
   const param = () => ({

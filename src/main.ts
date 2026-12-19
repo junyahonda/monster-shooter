@@ -1,7 +1,9 @@
+import { Sfx } from './audio'
 import { Game } from './game'
 import { waves } from './encounters'
 import { roster } from './roster'
 import type { Species } from './roster'
+import { loadSettings, saveSettings } from './settings'
 import './style.css'
 
 const icon = (d: string, size = 20) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`
@@ -29,7 +31,7 @@ app.innerHTML = `
     <header class="hud-top">
       <div class="hud-brand">${reserve}<div><strong>WILDSPARK RESERVE</strong><small>01 / THE GLIMMERFIELDS</small></div></div>
       <div class="wave"><span>WAVE</span><strong id="wave">01 / 04</strong><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
-      <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button id="pause" aria-label="Pause">Ⅱ</button></div>
+      <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button class="sound-toggle" id="hud-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M" title="Toggle sound (M)">SFX</button><button id="pause" aria-label="Pause" title="Pause (Esc or P)">Ⅱ</button></div>
     </header>
     <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
     <div id="hurt" aria-hidden="true"></div>
@@ -63,6 +65,13 @@ app.innerHTML = `
         <div class="brief"><div>${target}</div><section><strong>Read the wild</strong><p>Match ammo to weaknesses. Move when an attack warning appears.</p></section></div>
         <div class="brief"><div>${capture}</div><section><strong>Make the catch</strong><p>Throw a sphere with <kbd>E</kbd> or right-click. Low HP improves your odds.</p></section></div>
         <div class="brief"><div>${icon('m12 2-9 12h8l1 8 9-12h-8l-1-8Z', 19)}</div><section><strong>Switch your crew</strong><p><kbd>1–4</kbd> swaps monsters. <kbd>Q</kbd> uses the active ability.</p></section></div>
+        <section class="field-settings" aria-label="Audio and controls">
+          <div class="field-header"><span>AUDIO &amp; CONTROLS</span><button class="sound-toggle" id="menu-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M"></button></div>
+          <label for="volume">SFX volume <output id="volume-value" for="volume"></output></label>
+          <input id="volume" type="range" min="0" max="100" step="1">
+          <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity"></output></label>
+          <input id="sensitivity" type="range" min="25" max="250" step="5">
+        </section>
       </aside>
     </div>
     <footer class="screen-footer"><span><i></i> ZONE 01 <b>THE GLIMMERFIELDS</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
@@ -77,14 +86,66 @@ function set(id: string, value: string) {
 const screen = el('screen')
 const hud = el('hud')
 const deploy = el<HTMLButtonElement>('deploy')
+const volume = el<HTMLInputElement>('volume')
+const sensitivity = el<HTMLInputElement>('sensitivity')
+const storage = (() => { try { return window.localStorage } catch { return undefined } })()
+const settings = loadSettings(storage)
+const audio = new Sfx()
+audio.setLevel(settings.volume, settings.muted)
 let game: Game
 let renderedParty = ''
-let lockedOnce = false
-let pressed = false
+let aimMode: 'menu' | 'requesting' | 'locked' | 'drag' = 'menu'
+let lockAttempt = 0
+let pointer: number | undefined
 let dragMoved = false
+let mouseFiring = false
 let toastTimer = 0
 let hitTimer = 0
 let damageTimer = 0
+
+function drawSettings() {
+  volume.value = String(Math.round(settings.volume * 100))
+  sensitivity.value = String(Math.round(settings.sensitivity * 100))
+  set('volume-value', volume.value + '%')
+  set('sensitivity-value', settings.sensitivity.toFixed(2) + '×')
+  sensitivity.setAttribute('aria-valuetext', settings.sensitivity.toFixed(2) + ' times')
+  for (const id of ['menu-mute', 'hud-mute']) el(id).setAttribute('aria-pressed', String(settings.muted))
+  set('menu-mute', (settings.muted ? 'Muted' : 'Sound on') + ' · M')
+}
+
+function toggleMute() {
+  settings.muted = !settings.muted
+  audio.setLevel(settings.volume, settings.muted)
+  if (settings.muted) audio.stop()
+  else void audio.unlock().then(() => audio.play('toggle'))
+  saveSettings(storage, settings)
+  drawSettings()
+  if (game?.running) toast(settings.muted ? 'Sound muted · M to unmute' : 'Sound on')
+}
+
+for (const id of ['menu-mute', 'hud-mute']) el(id).addEventListener('click', toggleMute)
+volume.addEventListener('input', () => {
+  settings.volume = volume.valueAsNumber / 100
+  audio.setLevel(settings.volume, settings.muted)
+  saveSettings(storage, settings)
+  drawSettings()
+})
+volume.addEventListener('change', () => {
+  if (!settings.muted && settings.volume) void audio.unlock().then(() => audio.play('toggle'))
+})
+sensitivity.addEventListener('input', () => {
+  settings.sensitivity = sensitivity.valueAsNumber / 100
+  saveSettings(storage, settings)
+  drawSettings()
+})
+document.addEventListener('keydown', event => {
+  if (event.key.toLowerCase() !== 'm' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+  if (event.target instanceof HTMLElement &&
+    (event.target.isContentEditable || event.target.matches('input:not([type="range"]), textarea, select'))) return
+  event.preventDefault()
+  toggleMute()
+})
+drawSettings()
 
 function toast(text: string) {
   set('toast', text)
@@ -136,14 +197,32 @@ function drawHud() {
   el('ability-fill').style.width = 100 * (1 - remaining / roster[game.species].cooldown) + '%'
 }
 
-function pause(mode: 'paused' | 'end') {
+function clearPointer() {
+  if (pointer === undefined) return
+  const canvas = game.renderer.domElement
+  const id = pointer
+  pointer = undefined
+  if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
+}
+
+function pause(mode: 'paused' | 'end', announce = true) {
+  if (aimMode === 'menu') return
+  aimMode = 'menu'
+  lockAttempt++
   game.running = false
   game.keys.clear()
-  game.firing = pressed = false
-  lockedOnce = false
-  if (document.pointerLockElement) document.exitPointerLock()
+  game.firing = mouseFiring = false
+  clearPointer()
+  if (document.pointerLockElement === game.renderer.domElement) document.exitPointerLock()
+  audio.stop()
+  if (announce) audio.play(mode === 'end' ? 'end' : 'pause')
+  clearTimeout(toastTimer)
+  el('toast').classList.remove('show')
+  el('crosshair').classList.remove('hit')
+  el('hurt').classList.remove('flash')
   hud.hidden = true
   screen.hidden = false
+  deploy.disabled = false
   if (mode === 'end') {
     const won = game.result === 'won'
     el('headline').innerHTML = won ? 'RESERVE<br><em>SECURED</em><span>.</span>' : 'SUIT<br><em>OFFLINE</em><span>.</span>'
@@ -151,10 +230,10 @@ function pause(mode: 'paused' | 'end') {
     set('deploy-label', 'Start a new run')
   } else {
     el('headline').innerHTML = 'FIELD OPS<br><em>PAUSED</em><span>.</span>'
-    set('description', 'Your squad is on standby. Resume to return to the Glimmerfields.')
+    set('description', 'Your squad is on standby. Click Resume to return to the Glimmerfields.')
     set('deploy-label', 'Resume expedition')
   }
-  deploy.focus({ preventScroll: true })
+  if (document.hasFocus()) deploy.focus({ preventScroll: true })
 }
 
 function feedback(kind: 'hit' | 'hurt' | 'end') {
@@ -164,6 +243,7 @@ function feedback(kind: 'hit' | 'hurt' | 'end') {
     clearTimeout(hitTimer)
     hitTimer = window.setTimeout(() => el('crosshair').classList.remove('hit'), 175)
   } else {
+    audio.play('hurt')
     el('hurt').classList.add('flash')
     clearTimeout(damageTimer)
     damageTimer = window.setTimeout(() => el('hurt').classList.remove('flash'), 210)
@@ -171,7 +251,7 @@ function feedback(kind: 'hit' | 'hurt' | 'end') {
 }
 
 try {
-  game = new Game(el('world'), el('tags'), drawHud, toast, feedback)
+  game = new Game(el('world'), el('tags'), drawHud, toast, feedback, (...sound) => audio.play(...sound))
 } catch (error) {
   console.error('Monster Shooter could not initialize WebGL', error)
   set('description', 'WebGL 2 is required. Enable hardware acceleration or try a browser with WebGL 2 support, then reload.')
@@ -182,81 +262,127 @@ if (game!) {
   const canvas = game.renderer.domElement
   canvas.setAttribute('aria-label', 'Glimmerfields arena')
   const isLocked = () => document.pointerLockElement === canvas
-  const fallback = () => { if (game.running && !isLocked()) toast('Drag or use arrow keys to aim · tap to fire') }
-
-  deploy.addEventListener('click', () => {
-    if (game.result) {
-      game.reset()
-      el('toast').classList.remove('show')
-      el('hurt').classList.remove('flash')
-      el('crosshair').classList.remove('hit')
-    }
+  let unlock: Promise<void>
+  let legacyLockRequest = false
+  const start = (mode: 'locked' | 'drag') => {
+    aimMode = mode
+    if (game.result) game.reset()
     game.running = true
     screen.hidden = true
     hud.hidden = false
-    deploy.blur()
+    deploy.disabled = false
     drawHud()
-    if (canvas.requestPointerLock) {
-      try {
-        const result = canvas.requestPointerLock()
-        if (result) void result.catch(fallback)
-      } catch { fallback() }
-    } else fallback()
+    const attempt = lockAttempt
+    void unlock.then(() => { if (game.running && attempt === lockAttempt) audio.play('resume') })
+    if (mode === 'drag') toast('Mouse lock unavailable · drag to aim, tap to fire')
+  }
+  const fallback = (attempt: number) => {
+    if (aimMode === 'requesting' && attempt === lockAttempt) start('drag')
+  }
+
+  deploy.addEventListener('click', () => {
+    if (aimMode !== 'menu') return
+    aimMode = 'requesting'
+    const attempt = ++lockAttempt
+    deploy.disabled = true
+    unlock = audio.unlock()
+    legacyLockRequest = false
+    try {
+      const result = canvas.requestPointerLock()
+      if (result) void result.catch(() => fallback(attempt))
+      else legacyLockRequest = true
+    } catch { fallback(attempt) }
   })
   document.addEventListener('pointerlockchange', () => {
-    if (isLocked()) lockedOnce = true
-    else if (lockedOnce && game.running) pause('paused')
+    if (isLocked()) {
+      if (aimMode === 'requesting') start('locked')
+      else if (aimMode !== 'locked') document.exitPointerLock()
+    } else if (aimMode === 'locked') pause('paused')
   })
-  document.addEventListener('pointerlockerror', fallback)
+  document.addEventListener('pointerlockerror', () => { if (legacyLockRequest) fallback(lockAttempt) })
   el('pause').addEventListener('click', () => pause('paused'))
+  const select = (index: number) => {
+    const previous = game.active
+    if (!game.slot(index)) toast('Empty link · catch a wild monster')
+    else if (previous !== game.active) audio.play('switch')
+  }
   el('slots').addEventListener('click', event => {
     const button = (event.target as Element).closest<HTMLElement>('[data-slot]')
-    if (button) { if (!game.slot(Number(button.dataset.slot))) toast('Empty link · catch a wild monster'); button.blur() }
+    if (game.running && button) { select(Number(button.dataset.slot)); button.blur() }
   })
   canvas.addEventListener('contextmenu', event => event.preventDefault())
-  canvas.addEventListener('pointerdown', event => {
+  const updateFiring = () => { game.firing = game.keys.has('KeyF') || mouseFiring }
+  canvas.addEventListener('mousedown', event => {
     if (!game.running) return
-    if (event.button === 2) { game.capture(); return }
-    if (event.button !== 0) return
-    if (isLocked()) { game.firing = true; game.fire() }
-    else { pressed = true; dragMoved = false; canvas.setPointerCapture(event.pointerId) }
+    if (event.button === 2) game.capture()
+    else if (event.button === 0 && aimMode === 'locked') {
+      mouseFiring = true
+      updateFiring()
+      game.fire()
+    }
+  })
+  document.addEventListener('mouseup', event => {
+    if (event.button !== 0 || !mouseFiring) return
+    mouseFiring = false
+    updateFiring()
+  })
+  canvas.addEventListener('pointerdown', event => {
+    if (aimMode !== 'drag' || event.button !== 0 || pointer !== undefined) return
+    pointer = event.pointerId
+    dragMoved = false
+    canvas.setPointerCapture(event.pointerId)
   })
   document.addEventListener('pointermove', event => {
     if (!game.running) return
-    if (isLocked() || pressed) {
-      if (pressed && (event.movementX || event.movementY)) dragMoved = true
-      game.look(event.movementX, event.movementY)
-    }
+    if (aimMode !== 'locked' && pointer !== event.pointerId) return
+    if (event.movementX || event.movementY) dragMoved = true
+    game.look(event.movementX * settings.sensitivity, event.movementY * settings.sensitivity)
   })
   document.addEventListener('pointerup', event => {
-    if (event.button !== 0) return
-    game.firing = false
-    if (game.running && pressed && !dragMoved) game.fire()
-    pressed = false
+    if (pointer !== event.pointerId) return
+    clearPointer()
+    if (game.running && event.button === 0 && !dragMoved) game.fire()
   })
-  document.addEventListener('pointercancel', () => { pressed = game.firing = false })
+  const cancelPointer = (event: PointerEvent) => {
+    if (pointer === event.pointerId) clearPointer()
+    if (event.pointerType === 'mouse' && mouseFiring) {
+      mouseFiring = false
+      updateFiring()
+    }
+  }
+  canvas.addEventListener('lostpointercapture', cancelPointer)
+  document.addEventListener('pointercancel', cancelPointer)
   canvas.addEventListener('wheel', event => {
     if (!game.running || !event.deltaY) return
     event.preventDefault()
+    const previous = game.active
     game.cycle(event.deltaY > 0 ? 1 : -1)
+    if (previous !== game.active) audio.play('switch')
   }, { passive: false })
   document.addEventListener('keydown', event => {
-    if (!game.running) return
     const code = event.code
-    if (code === 'Escape' || code === 'KeyP') { event.preventDefault(); pause('paused'); return }
+    if (aimMode !== 'menu' && !event.repeat && (code === 'Escape' || code === 'KeyP')) {
+      event.preventDefault()
+      pause('paused')
+      return
+    }
+    if (!game.running) return
+    if ((code === 'Space' || code === 'Enter') && event.target instanceof Element &&
+      event.target.closest('button, input, [role="button"], [role="slider"]')) return
     if (!/^(Key[WASDEQF]|Space|Arrow(Up|Down|Left|Right)|Digit[1-4])$/.test(code)) return
     event.preventDefault()
-    game.keys.add(code)
     if (event.repeat) return
+    game.keys.add(code)
     if (code === 'Space') game.jump()
     else if (code === 'KeyE') game.capture()
     else if (code === 'KeyQ') game.ability()
-    else if (code === 'KeyF') { game.firing = true; game.fire() }
-    else if (code.startsWith('Digit') && !game.slot(Number(code.at(-1)) - 1)) toast('Empty link · catch a wild monster')
+    else if (code === 'KeyF') { updateFiring(); game.fire() }
+    else if (code.startsWith('Digit')) select(Number(code.at(-1)) - 1)
   })
   document.addEventListener('keyup', event => {
     game.keys.delete(event.code)
-    if (event.code === 'KeyF') game.firing = false
+    if (event.code === 'KeyF') updateFiring()
   })
-  window.addEventListener('blur', () => { if (game.running) pause('paused') })
+  window.addEventListener('blur', () => pause('paused', false))
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause('paused', false) })
 }

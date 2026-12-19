@@ -1,6 +1,7 @@
 import { Sfx } from './audio'
 import { Game } from './game'
-import { waves } from './encounters'
+import { fireInterval, levelRepair, levels, suitIntegrity } from './encounters'
+import { loadProgress, recordProgress } from './progress'
 import { rarityLabel, roster } from './roster'
 import type { Species } from './roster'
 import { loadSettings, saveSettings } from './settings'
@@ -12,6 +13,8 @@ const heart = icon('M3 11h4l2-5 4 12 2-7h6')
 const arrow = icon('M4 12h15m-6-6 6 6-6 6')
 const target = icon('M12 2v5m0 10v5M2 12h5m10 0h5m-3-5a8 8 0 1 1-11-1', 19)
 const capture = icon('M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m0-9a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z', 19)
+const twoDigits = (n: number) => String(n).padStart(2, '0')
+const zoneLabel = (level: number) => `${twoDigits(level)} / ${levels[level - 1].name.toUpperCase()}`
 const rarityBadge = (species: Species) => {
   const { rarity } = roster[species]
   return `<em class="rarity" data-rarity="${rarity}">${rarityLabel[rarity]}</em>`
@@ -34,8 +37,8 @@ app.innerHTML = `
   <div id="world"></div><div class="vignette"></div><div id="tags" aria-hidden="true"></div>
   <section id="hud" aria-label="Game HUD" hidden>
     <header class="hud-top">
-      <div class="hud-brand">${reserve}<div><strong>WILDSPARK RESERVE</strong><small>01 / THE GLIMMERFIELDS</small></div></div>
-      <div class="wave"><span>WAVE</span><strong id="wave">01 / 04</strong><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
+      <div class="hud-brand">${reserve}<div><strong>WILDSPARK RESERVE</strong><small id="zone"></small></div></div>
+      <div class="wave"><span>LEVEL</span><strong id="level"></strong><small id="wave"></small><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
       <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button class="sound-toggle" id="hud-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M" title="Toggle sound (M)">SFX</button><button id="pause" aria-label="Pause" title="Pause (Esc or P)">Ⅱ</button></div>
     </header>
     <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b><svg id="hit-marker" viewBox="0 0 40 40"><path d="m8 8 6 6m12 12 6 6m0-24-6 6M14 26l-6 6"/></svg></div>
@@ -43,7 +46,7 @@ app.innerHTML = `
     <div id="toast" role="status"></div>
     <div id="catch-notice" role="status" hidden></div>
     <footer class="hud-bottom">
-      <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp">100</strong></div><div class="health-track"><i id="health-fill"></i></div><small class="capture-label">AUTO-CATCH ON DEFEAT</small></div></div>
+      <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp"></strong></div><div class="health-track"><i id="health-fill"></i></div><small class="capture-label">AUTO-CATCH ON DEFEAT</small></div></div>
       <div class="party">
         <div class="party-line"><span>◈ &nbsp; MONSTER-PARTY GUN</span><span id="party-count">02 / 04 LINKED</span></div>
         <div id="slots" class="slots"></div>
@@ -60,8 +63,9 @@ app.innerHTML = `
       <div class="intro">
         <div class="overline"><i></i> WILDSPARK RESERVE &nbsp; / &nbsp; FIELD OPS</div>
         <h1 id="headline">MONSTER<br><em>SHOOTER</em><span>.</span></h1>
-        <p id="description">Focus on firing: wild monsters can join your blaster automatically when defeated. Clear four waves to secure the Glimmerfields.</p>
+        <p id="description">Defeat wild monsters to recruit them into your blaster. Clear ${levels.length} zones, upgrade your suit and blaster, and defeat Apex Solarion to secure the reserve.</p>
         <button class="deploy" id="deploy"><span id="deploy-label">Enter the reserve</span>${arrow}</button>
+        <div class="desktop-note" id="progress-record" hidden></div>
         <div class="desktop-note" id="desktop-note">DESKTOP PLAY &nbsp; / &nbsp; KEYBOARD + MOUSE</div>
       </div>
       <aside class="field-card" aria-label="Field guide">
@@ -78,7 +82,7 @@ app.innerHTML = `
         </section>
       </aside>
     </div>
-    <footer class="screen-footer"><span><i></i> ZONE 01 <b>THE GLIMMERFIELDS</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
+    <footer class="screen-footer"><span><i></i> ZONE <b id="menu-zone">${zoneLabel(1)}</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
   </section>
   <dialog id="swap" aria-labelledby="swap-title" aria-describedby="swap-help">
     <div class="swap-kicker">◈ &nbsp; CAPTURE COMPLETE · PARTY FULL</div>
@@ -101,6 +105,7 @@ const volume = el<HTMLInputElement>('volume')
 const sensitivity = el<HTMLInputElement>('sensitivity')
 const storage = (() => { try { return window.localStorage } catch { return undefined } })()
 const settings = loadSettings(storage)
+let progress = loadProgress(storage)
 const audio = new Sfx()
 audio.setLevel(settings.volume, settings.muted)
 let game: Game
@@ -160,6 +165,16 @@ document.addEventListener('keydown', event => {
 })
 drawSettings()
 
+function drawProgress() {
+  el('progress-record').hidden = progress.furthestLevel === 0
+  set('progress-record', `BEST SCORE ${progress.bestScore} · ${progress.completed ? 'RESERVE SECURED' : `FURTHEST LEVEL ${progress.furthestLevel} / ${levels.length}`}`)
+}
+drawProgress()
+
+function saveRunProgress() {
+  progress = recordProgress(storage, progress, game.score, game.level, game.result === 'won')
+}
+
 function toast(text: string) {
   set('toast', text)
   el('toast').classList.add('show')
@@ -169,6 +184,8 @@ function toast(text: string) {
 
 function drawHud() {
   if (!game.running) return
+  saveRunProgress()
+  if (game.levelComplete) { pause('level'); return }
   const notice = game.catchNotice
   const showNotice = notice && notice.until > game.time
   const catchNotice = el('catch-notice')
@@ -200,15 +217,19 @@ function drawHud() {
     hud.style.setProperty('--element', roster[game.species].color)
   }
   set('hp', String(Math.ceil(game.hp)))
-  el('health-fill').style.width = game.hp + '%'
-  el('hp').closest('.health')!.classList.toggle('critical', game.hp <= 30)
+  el('hp').title = `Maximum integrity: ${game.maxHp}`
+  const integrity = game.hp / game.maxHp
+  el('health-fill').style.width = 100 * integrity + '%'
+  el('hp').closest('.health')!.classList.toggle('critical', integrity <= .3)
   el('cycle-fill').style.width = 100 * game.cycleProgress + '%'
   set('score', String(game.score).padStart(4, '0'))
   set('caught', String(game.caught).padStart(2, '0'))
-  set('wave', `${String(game.wave).padStart(2, '0')} / ${String(waves.length).padStart(2, '0')}`)
-  const progress = `${game.inWave}/${game.waveSize}`
-  if (el('wave-progress').dataset.count !== progress) {
-    el('wave-progress').dataset.count = progress
+  set('zone', zoneLabel(game.level))
+  set('level', `${twoDigits(game.level)} / ${twoDigits(levels.length)}`)
+  set('wave', `WAVE ${game.wave} / ${game.zone.waves.length}`)
+  const waveProgress = `${game.inWave}/${game.waveSize}`
+  if (el('wave-progress').dataset.count !== waveProgress) {
+    el('wave-progress').dataset.count = waveProgress
     el('wave-progress').setAttribute('aria-label', `${game.inWave} of ${game.waveSize} monsters cleared`)
     el('wave-progress').innerHTML = Array.from({ length: game.waveSize }, (_, i) => `<i class="${i < game.inWave ? 'filled' : ''}"></i>`).join('')
   }
@@ -240,7 +261,7 @@ function clearPointer() {
   if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
 }
 
-function pause(mode: 'paused' | 'end', announce = true) {
+function pause(mode: 'paused' | 'level' | 'end', announce = true) {
   if (aimMode === 'menu') return
   const won = mode === 'end' && game.result === 'won'
   aimMode = 'menu'
@@ -262,10 +283,18 @@ function pause(mode: 'paused' | 'end', announce = true) {
   hud.hidden = true
   screen.hidden = false
   deploy.disabled = false
+  saveRunProgress()
+  drawProgress()
+  set('menu-zone', zoneLabel(game.level))
   if (mode === 'end') {
     el('headline').innerHTML = won ? 'RESERVE<br><em>SECURED</em><span>.</span>' : 'SUIT<br><em>OFFLINE</em><span>.</span>'
-    set('description', `${won ? 'Apex encounter cleared' : `Reached wave ${game.wave} of ${waves.length}`} · ${game.caught} caught · ${game.score} score.${won && game.catchNotice ? ` ${game.catchNotice.text}` : ''}`)
+    set('description', `${won ? `All ${levels.length} zones secured and Apex Solarion defeated` : `Reached level ${game.level}: ${game.zone.name}`} · ${game.caught} caught · ${game.score} score.${won && game.catchNotice ? ` ${game.catchNotice.text}` : ''}`)
     set('deploy-label', 'Start a new run')
+  } else if (mode === 'level') {
+    const next = game.level + 1
+    el('headline').innerHTML = `LEVEL ${twoDigits(game.level)}<br><em>CLEARED</em><span>.</span>`
+    set('description', `${game.zone.name} secured · ${game.score} score · ${game.caught} caught. Next: ${levels[next - 1].name}. Your crew carries over, with up to +${levelRepair} repairs, ${suitIntegrity(next)} max integrity, and ${Math.round((1 - fireInterval(next)) * 100)}% shorter time between shots.`)
+    set('deploy-label', `Enter ${levels[next - 1].name}`)
   } else {
     el('headline').innerHTML = 'FIELD OPS<br><em>PAUSED</em><span>.</span>'
     set('description', 'Resume to keep firing. Your crew auto-cycles and defeated monsters have a chance to join.')
@@ -300,13 +329,14 @@ try {
 
 if (game!) {
   const canvas = game.renderer.domElement
-  canvas.setAttribute('aria-label', 'Glimmerfields arena')
+  canvas.setAttribute('aria-label', 'Wildspark Reserve arena')
   const isLocked = () => document.pointerLockElement === canvas
   let unlock: Promise<void>
   let legacyLockRequest = false
   const start = (mode: 'locked' | 'drag') => {
     aimMode = mode
     if (game.result) game.reset()
+    else if (game.levelComplete) game.advanceLevel()
     game.running = true
     screen.hidden = true
     hud.hidden = false
@@ -344,8 +374,9 @@ if (game!) {
   const finishSwap = (replacement?: number, resume = true) => {
     if (!game.resolveCatch(replacement)) return
     swap.close()
-    if (game.result) return
+    if (game.result) { deploy.focus({ preventScroll: true }); return }
     if (game.pendingCatch) { drawHud(); return }
+    if (game.levelComplete) { pause('level'); return }
     if (resume) {
       game.running = false
       requestAim()

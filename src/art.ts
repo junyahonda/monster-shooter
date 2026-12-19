@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type { ArenaPalette } from './encounters'
 import { roster } from './roster'
 import type { Species } from './roster'
 
@@ -49,30 +50,34 @@ export function height(x: number, z: number) {
 }
 
 export type ArenaHandle = {
+  setPalette: (palette: ArenaPalette) => void
   update: (time: number) => void
 }
 
 export function makeArena(scene: T.Scene): ArenaHandle {
-  scene.fog = new T.Fog('#a6e1dc', 38, 118)
+  const fog = new T.Fog('#a6e1dc', 38, 118)
+  scene.fog = fog
   const sunDir = new T.Vector3(-19, 35, 14).normalize()
+  const horizon = new T.Color(), midSky = new T.Color(), zenith = new T.Color()
   const sky = new T.Mesh(new T.SphereGeometry(142, 28, 16), new T.ShaderMaterial({
     side: T.BackSide,
     depthWrite: false,
     uniforms: {
       uSunDir: { value: sunDir },
+      uHorizon: { value: horizon },
+      uMidSky: { value: midSky },
+      uZenith: { value: zenith },
     },
     vertexShader: 'varying vec3 v; void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `
       uniform vec3 uSunDir;
+      uniform vec3 uHorizon, uMidSky, uZenith;
       varying vec3 v;
       void main() {
         vec3 d = normalize(v);
         float h = clamp(d.y, 0.0, 1.0);
-        vec3 horizon = vec3(0.84, 0.96, 0.90);
-        vec3 mid = vec3(0.35, 0.77, 0.87);
-        vec3 zenith = vec3(0.13, 0.48, 0.73);
-        vec3 col = mix(horizon, mid, smoothstep(0.0, 0.28, h));
-        col = mix(col, zenith, smoothstep(0.24, 0.82, h));
+        vec3 col = mix(uHorizon, uMidSky, smoothstep(0.0, 0.28, h));
+        col = mix(col, uZenith, smoothstep(0.24, 0.82, h));
         float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
         float sunHalo = pow(sunDot, 12.0) * 0.34;
         float sunDisc = smoothstep(0.9965, 0.999, sunDot) * 0.85;
@@ -356,6 +361,16 @@ export function makeArena(scene: T.Scene): ArenaHandle {
   }
 
   return {
+    setPalette(palette) {
+      horizon.setStyle(palette.horizon, T.LinearSRGBColorSpace)
+      midSky.setStyle(palette.sky, T.LinearSRGBColorSpace)
+      zenith.setStyle(palette.zenith, T.LinearSRGBColorSpace)
+      fog.color.set(palette.horizon)
+      ground.material.color.set(palette.ground)
+      grass.material = flowers.material = paint(palette.ground)
+      cloudTop.color.set(palette.horizon)
+      cloudShade.color.set(palette.sky).lerp(cloudTop.color, .55)
+    },
     update(time: number) {
       gateCore.position.y = 3.7 + Math.sin(time * 1.6) * .22
       gateCore.rotation.y = time * .7

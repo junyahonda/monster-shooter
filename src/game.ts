@@ -200,7 +200,6 @@ export class Game {
   }
 
   private showCatchNotice(text: string, tone: 'success' | 'miss', slot?: number) {
-    if (tone === 'miss' && this.catchNotice?.tone === 'success' && this.catchNotice.until > this.time) return
     this.catchNotice = { text, tone, slot, until: this.time + (tone === 'success' ? 4 : 2.3) }
   }
 

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createServer } from 'vite'
-import { levels } from '../src/encounters.ts'
 import { addCatch, startingParty } from '../src/roster.ts'
 
-let server, Game, loadProgress, recordProgress
+let server, Game, getEndlessZone, levels, loadProgress, recordProgress
 before(async () => {
-  server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null } })
+  server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false, watch: null } })
   Game = (await server.ssrLoadModule('/src/game.ts')).Game
+  ;({ getEndlessZone, levels } = await server.ssrLoadModule('/src/encounters.ts'))
   ;({ loadProgress, recordProgress } = await server.ssrLoadModule('/src/progress.ts'))
 })
 after(async () => server?.close())
@@ -181,15 +181,39 @@ test('only finishing the last zone wins, after a pending boss catch is resolved'
   assert.equal(game.advanceLevel(), false)
 })
 
+test('endless continues past the last expedition zone and keeps the crew, score, and held controls', t => {
+  const game = gameWith()
+  game.mode = 'endless'
+  game.level = levels.length
+  game.wave = game.zone.waves.length
+  game.camera = new PerspectiveCamera()
+  game.arena = { setPalette: t.mock.fn() }
+  game.spawnWave = t.mock.fn()
+  game.bursts = game.damageNumbers = []
+  game.score = 1200
+  game.keys.add('KeyW')
+  game.firing = true
+  addCatch(game.party, 'umbra')
+  game.settleEncounter()
+  assert.equal(game.result, null)
+  assert.equal(game.advanceLevel(), true)
+  assert.equal(game.level, levels.length + 1)
+  assert.deepEqual(game.zone, getEndlessZone(game.level))
+  assert.deepEqual(game.arena.setPalette.mock.calls[0].arguments[0], levels[0].palette)
+  assert.equal(game.party[2].species, 'umbra')
+  assert.equal(game.score, 1200)
+  assert.ok(game.firing && game.keys.has('KeyW'))
+})
+
 test('best score, furthest level, and victory persist through lower-scoring runs', () => {
   const data = new Map()
   const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
   const fresh = loadProgress(storage)
-  assert.deepEqual(fresh, { bestScore: 0, furthestLevel: 0, completed: false })
+  assert.deepEqual(fresh, { bestScore: 0, furthestLevel: 0, completed: false, endlessBestScore: 0, endlessBestLevel: 0 })
   const best = recordProgress(storage, fresh, 3000, 5, false)
   const victory = recordProgress(storage, best, 2500, levels.length, true)
   assert.equal(recordProgress(storage, victory, 100, 1, false), victory)
-  assert.deepEqual(loadProgress(storage), { bestScore: 3000, furthestLevel: levels.length, completed: true })
+  assert.deepEqual(loadProgress(storage), { bestScore: 3000, furthestLevel: levels.length, completed: true, endlessBestScore: 0, endlessBestLevel: 0 })
   storage.setItem = () => { throw new Error('storage blocked') }
   assert.equal(recordProgress(storage, victory, 5000, 1, false).bestScore, 5000)
 })
@@ -199,12 +223,97 @@ test('a stale tab merges better records saved by another tab before writing', ()
   const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
   const stale = recordProgress(storage, loadProgress(storage), 500, 2, false)
   recordProgress(storage, stale, 3000, levels.length, true)
-  const victory = { bestScore: 3000, furthestLevel: levels.length, completed: true }
+  const victory = { bestScore: 3000, furthestLevel: levels.length, completed: true, endlessBestScore: 0, endlessBestLevel: 0 }
   assert.deepEqual(recordProgress(storage, stale, 1000, 3, false), victory)
   assert.deepEqual(loadProgress(storage), victory)
   const merged = { ...victory, bestScore: 4000 }
   assert.deepEqual(recordProgress(storage, stale, 4000, 4, false), merged)
   assert.deepEqual(loadProgress(storage), merged)
+})
+
+test('endless records migrate old saves, merge across tabs, and never overwrite expedition records', () => {
+  const key = 'monster-shooter:progress'
+  const endlessKey = 'monster-shooter:endless-progress'
+  const data = new Map([[key, '{"bestScore":3000,"furthestLevel":6,"completed":true}']])
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+  const legacy = { bestScore: 3000, furthestLevel: 6, completed: true, endlessBestScore: 0, endlessBestLevel: 0 }
+  assert.deepEqual(loadProgress(storage), legacy)
+  const first = recordProgress(storage, legacy, 5000, 18, false, 'endless')
+  assert.deepEqual(first, { ...legacy, endlessBestScore: 5000, endlessBestLevel: 18 })
+  assert.equal(recordProgress(storage, first, 4000, 15, false, 'endless'), first)
+  recordProgress(storage, legacy, 4500, 21, false, 'endless')
+  const next = recordProgress(storage, legacy, 3500, 9, false)
+  assert.deepEqual(loadProgress(storage), { ...next, bestScore: 3500, furthestLevel: 9, endlessBestScore: 5000, endlessBestLevel: 21 })
+  data.clear()
+  data.set(key, '{"endlessBestScore":-1,"endlessBestLevel":"21"}')
+  assert.deepEqual(loadProgress(storage), loadProgress(undefined))
+  data.set(key, '{')
+  assert.deepEqual(loadProgress(storage), loadProgress(undefined))
+  storage.setItem = () => { throw new Error('storage blocked') }
+  assert.equal(recordProgress(storage, legacy, 5000, 18, false, 'endless').endlessBestLevel, 18)
+})
+
+test('a legacy tab overwriting expedition progress cannot erase migrated or new endless records', () => {
+  const expeditionKey = 'monster-shooter:progress'
+  const endlessKey = 'monster-shooter:endless-progress'
+  const data = new Map([[expeditionKey, '{"bestScore":3000,"furthestLevel":6,"completed":true,"endlessBestScore":5000,"endlessBestLevel":18}']])
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+  const migrated = loadProgress(storage)
+  assert.deepEqual(JSON.parse(data.get(endlessKey)), { endlessBestScore: 5000, endlessBestLevel: 18 })
+  data.set(expeditionKey, '{"bestScore":3500,"furthestLevel":7,"completed":true}')
+  assert.deepEqual(loadProgress(storage), { ...migrated, bestScore: 3500, furthestLevel: 7 })
+  recordProgress(storage, migrated, 6000, 21, false, 'endless')
+  assert.deepEqual(JSON.parse(data.get(expeditionKey)), { bestScore: 3500, furthestLevel: 7, completed: true })
+  const updated = recordProgress(storage, migrated, 3700, 8, false)
+  assert.deepEqual(JSON.parse(data.get(expeditionKey)), { bestScore: 3700, furthestLevel: 8, completed: true })
+  assert.deepEqual(JSON.parse(data.get(endlessKey)), { endlessBestScore: 6000, endlessBestLevel: 21 })
+  assert.deepEqual(loadProgress(storage), updated)
+})
+
+test('the new abilities damage nearby targets and apply their distinct effects', t => {
+  for (const species of ['terra', 'gale', 'umbra', 'aether']) {
+    const nearby = Object.assign(wild('volt', 100), { x: 4, root: 0, burn: 0, slow: 0 })
+    const far = Object.assign(wild('volt', 100), { x: 30, root: 0, burn: 0, slow: 0 })
+    const game = gameWith(nearby, far)
+    game.camera = new PerspectiveCamera()
+    game.hp = 70
+    game.damage = t.mock.fn()
+    addCatch(game.party, species)
+    game.slot(2)
+    game.ability()
+    game.ability()
+    assert.equal(game.damage.mock.callCount(), 1)
+    assert.equal(game.damage.mock.calls[0].arguments[0], nearby)
+    assert.ok(game.damage.mock.calls[0].arguments[1] > 0)
+    if (species === 'terra' || species === 'aether') assert.ok(nearby.root > 0)
+    if (species === 'gale') assert.ok(nearby.x > 8)
+    if (species === 'umbra') assert.ok(nearby.x < 4 && game.hp > 70)
+    if (species === 'aether') assert.ok(nearby.burn > 0)
+  }
+})
+
+test('boulder rounds splash, shadow bolts repair, and prism bolts hit through a second target', t => {
+  for (const species of ['terra', 'umbra', 'aether']) {
+    const target = Object.assign(wild('volt', 100), { slow: 0 })
+    const behind = Object.assign(wild('volt', 100), { x: 2, slow: 0 })
+    const game = gameWith(target, behind)
+    game.vec = new Vector3()
+    game.hp = 90
+    game.damage = t.mock.fn()
+    const mesh = new Group()
+    mesh.position.set(-1, 1.02, 0)
+    const shot = { mesh, kind: 'ammo', species, velocity: new Vector3(36, 0, 0), levelMultiplier: 1, damage: 22, hit: new Set(), life: 1 }
+    game.shots.push(shot)
+    game.updateShots(.1)
+    assert.equal(game.damage.mock.calls[0].arguments[0], target)
+    if (species === 'terra') {
+      assert.ok(target.x > 0)
+      assert.equal(game.damage.mock.calls[1].arguments[0], behind)
+      assert.ok(game.damage.mock.calls[1].arguments[1] < game.damage.mock.calls[0].arguments[1])
+    }
+    if (species === 'umbra') assert.ok(target.slow > 0 && game.hp === 92 && game.damage.mock.callCount() === 1)
+    if (species === 'aether') assert.ok(shot.hit.has(behind) && game.shots.includes(shot))
+  }
 })
 
 test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Flare', () => {

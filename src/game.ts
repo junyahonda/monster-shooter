@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { ammoHitRadiusSquared, piercingLaunch, targetDepth } from './aim'
 import { height, makeArena, makeCreature, makeGun } from './art'
-import { elementalMultiplier, fireInterval, levelRepair, levels, suitIntegrity, wildAttacks, wildMaxHp } from './encounters'
+import { elementalMultiplier, fireInterval, getEndlessZone, levelRepair, levels, suitIntegrity, wildAttacks, wildMaxHp } from './encounters'
+import type { GameMode } from './encounters'
 import type { ArenaHandle } from './art'
 import { addCatch, autoCatchChance, autoCycleSeconds, autoCycleSlot, levelDamageMultiplier, nextSlot, rarityLabel, roster, startingParty } from './roster'
 import type { Sound } from './audio'
@@ -22,6 +23,10 @@ const ammo = {
   cryo: { geometry: shardGeometry, shape: [.145, .145, .43], tail: .75, kick: 1.16, speed: 36, spread: [0] },
   plasma: { geometry: dropGeometry, shape: [.16, .085, .32], tail: 1.2, kick: 1.08, speed: 45, spread: [-.035, .035] },
   solar: { geometry: shotGeometry, shape: [.135, .135, .85], tail: 1.8, kick: 1.3, speed: 52, spread: [0] },
+  terra: { geometry: shotGeometry, shape: [.27, .25, .29], tail: .5, kick: 1.48, speed: 30, spread: [0] },
+  gale: { geometry: shardGeometry, shape: [.31, .065, .30], tail: .8, kick: .48, speed: 59, spread: [0] },
+  umbra: { geometry: dropGeometry, shape: [.16, .16, .25], tail: 1.1, kick: .82, speed: 38, spread: [0] },
+  aether: { geometry: shardGeometry, shape: [.15, .15, .68], tail: 1.5, kick: 1.22, speed: 54, spread: [0] },
 } as const
 const abilities = {
   pyro: { radius: 10, damage: 35 },
@@ -31,8 +36,19 @@ const abilities = {
   cryo: { radius: 12, damage: 24 },
   plasma: { radius: 12, damage: 40 },
   solar: { radius: 14, damage: 55 },
+  terra: { radius: 9, damage: 34 },
+  gale: { radius: 12, damage: 24 },
+  umbra: { radius: 11, damage: 32 },
+  aether: { radius: 15, damage: 46 },
 } as const
-const isPiercing = (species: Species) => species === 'cryo' || species === 'solar'
+const isPiercing = (species: Species) => species === 'cryo' || species === 'solar' || species === 'aether'
+
+function displace(m: Wild, x: number, z: number, amount: number) {
+  const dx = m.x - x, dz = m.z - z, distance = Math.hypot(dx, dz)
+  if (distance <= .1) return
+  m.x = T.MathUtils.clamp(m.x + amount * dx / distance, -limit, limit)
+  m.z = T.MathUtils.clamp(m.z + amount * dz / distance, -limit, limit)
+}
 function applyBurn(monster: Wild, duration: number, damagePerSecond: number) {
   if (monster.burn > 0 && damagePerSecond < monster.burnDamage) return
   monster.burn = damagePerSecond === monster.burnDamage ? Math.max(monster.burn, duration) : duration
@@ -70,6 +86,7 @@ export class Game {
   score = 0
   caught = 0
   level = 1
+  mode: GameMode = 'expedition'
   levelComplete = false
   wave = 1
   inWave = 0
@@ -99,6 +116,7 @@ export class Game {
   private damageNumbers: DamageNumber[] = []
   private nextWave = 0
   private nextWindup = 0
+  private endlessZone?: { level: number; zone: ReturnType<typeof getEndlessZone> }
   private readonly vec = new T.Vector3()
   private readonly shotMaterials = new Map<string, T.MeshBasicMaterial>()
 
@@ -134,12 +152,16 @@ export class Game {
   get pendingCatch() { return this.pendingCatches[0] ?? null }
   get playing() { return this.running && !this.levelComplete && this.pendingCatch === null }
   get cycleProgress() { return Math.min(1, (this.time - this.lastSwitch) / autoCycleSeconds) }
-  get zone() { return levels[this.level - 1] }
+  get zone() {
+    if (this.mode !== 'endless') return levels[this.level - 1]
+    if (this.endlessZone?.level !== this.level) this.endlessZone = { level: this.level, zone: getEndlessZone(this.level) }
+    return this.endlessZone.zone
+  }
   get waveSize() { return this.zone.waves[this.wave - 1].members.length }
   get maxHp() { return suitIntegrity(this.level) }
   get breakSeconds() { return this.nextWave ? Math.max(0, Math.ceil(this.nextWave - this.time)) : 0 }
 
-  reset() {
+  reset(mode: GameMode = this.mode) {
     for (const monster of this.monsters) this.removeWild(monster)
     this.monsters = []
     this.party = startingParty()
@@ -148,6 +170,7 @@ export class Game {
     this.cooldowns = [0, 0, 0, 0]
     this.active = this.score = this.caught = this.time = 0
     this.level = 1
+    this.mode = mode
     this.hp = this.maxHp
     this.result = null
     this.slot(0)
@@ -155,22 +178,25 @@ export class Game {
   }
 
   advanceLevel() {
-    if (!this.levelComplete || this.result || this.pendingCatch || this.level >= levels.length) return false
+    if (!this.levelComplete || this.result || this.pendingCatch || (this.mode !== 'endless' && this.level >= levels.length)) return false
     this.level++
     this.repair(levelRepair)
-    this.startLevel()
+    this.startLevel(this.mode === 'endless')
     return true
   }
 
-  private startLevel() {
+  private startLevel(keepInputs = false) {
     for (const shot of this.shots) this.removeShot(shot)
     for (const burst of this.bursts) { burst.mesh.removeFromParent(); burst.mesh.material.dispose() }
     for (const { node } of this.damageNumbers) node.remove()
     this.shots = []
     this.bursts = []
     this.damageNumbers = []
-    this.keys.clear()
-    this.firing = this.levelComplete = false
+    if (!keepInputs) {
+      this.keys.clear()
+      this.firing = false
+    }
+    this.levelComplete = false
     this.inWave = this.nextWave = this.recoil = this.flashTime = this.lift = this.jumpSpeed = this.yaw = this.walkBob = 0
     this.nextFire = this.lastSwitch = this.time
     this.wave = 1
@@ -245,8 +271,8 @@ export class Game {
     const range = this.camera.position.clone()
     range.y = height(range.x, range.z) + .21
     this.burst(range, def.color, radius, .65, true)
-    if (species === 'aqua') {
-      const restored = this.repair(28)
+    if (species === 'aqua' || species === 'umbra') {
+      const restored = this.repair(species === 'aqua' ? 28 : 12)
       this.message(`${def.ability} · ${restored ? `+${restored} integrity` : 'suit at full integrity'}`)
     } else this.message(def.ability + ' unleashed')
     this.recoil = .6
@@ -254,13 +280,14 @@ export class Game {
       const dx = m.x - range.x, dz = m.z - range.z, distance = Math.hypot(dx, dz)
       if (distance > radius) continue
       if (species === 'volt' || species === 'cryo' || species === 'leaf') m.root = species === 'volt' ? 2.1 : 4
+      if (species === 'terra' || species === 'aether') m.root = Math.max(m.root, species === 'terra' ? 3 : 2.5)
       if (species === 'pyro' || species === 'solar') {
         applyBurn(m, species === 'solar' ? 4 : 3, (species === 'solar' ? 9 : 5.5) * multiplier)
       }
-      if ((species === 'aqua' || species === 'plasma') && distance > .1) {
-        const push = species === 'aqua' ? 3 : -T.MathUtils.clamp(distance - 1.5, 0, 4)
-        m.x = T.MathUtils.clamp(m.x + push * dx / distance, -limit, limit)
-        m.z = T.MathUtils.clamp(m.z + push * dz / distance, -limit, limit)
+      if (species === 'aether') applyBurn(m, 3.5, 7 * multiplier)
+      if ((species === 'aqua' || species === 'plasma' || species === 'gale' || species === 'umbra') && distance > .1) {
+        const push = species === 'aqua' ? 3 : species === 'gale' ? 6 : -T.MathUtils.clamp(distance - 1.5, 0, 4)
+        displace(m, range.x, range.z, push)
         m.slow = 3
       }
       this.damage(m, damage * multiplier, species)
@@ -384,7 +411,7 @@ export class Game {
 
   private settleEncounter() {
     if (this.wave === this.zone.waves.length) {
-      if (this.level === levels.length) this.end('won')
+      if (this.mode !== 'endless' && this.level === levels.length) this.end('won')
       else this.levelComplete = true
       return
     }
@@ -552,7 +579,7 @@ export class Game {
       m.tail.rotation.x = Math.cos(visualTime * 4.2 + m.phase) * .1
 
       // Species-specific silhouette accent motion
-      if (m.species === 'cryo' || m.species === 'solar') {
+      if (isPiercing(m.species)) {
         m.accent.position.y = Math.sin(visualTime * 3.6 + m.phase) * .06
         m.accent.rotation.y = visualTime * 1.4 + m.phase
       } else if (m.species === 'leaf') {
@@ -650,9 +677,9 @@ export class Game {
       shot.life -= dt
       if (shot.life <= 0) continue
       const pos = shot.mesh.position
-      if (shot.species === 'leaf') {
+      if (shot.species === 'leaf' || shot.species === 'umbra') {
         let nearest: Wild | undefined
-        let best = 4.4
+        let best = shot.species === 'umbra' ? 5.5 : 4.4
         for (const m of this.monsters) {
           if (shot.hit.has(m)) continue
           const dist = this.monsterCenter(m, this.vec).sub(pos)
@@ -691,7 +718,21 @@ export class Game {
           if (shot.species === 'pyro') applyBurn(m, 1.4, 5.5 * shot.levelMultiplier)
           if (shot.species === 'aqua') m.slow = 2.2
           if (shot.species === 'cryo') m.slow = 1.1
+          if (shot.species === 'umbra') {
+            m.slow = Math.max(m.slow, 1.8)
+            this.repair(2)
+          }
+          if (shot.species === 'terra') displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, 2.1)
           this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species, m.apex), shot.species)
+          if (shot.species === 'terra') {
+            this.burst(point, roster.terra.color, 2.8, .32, true)
+            for (const other of [...this.monsters]) {
+              if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < 2.8) {
+                displace(other, point.x, point.z, 1.2)
+                this.damage(other, shot.damage * .45 * elementalMultiplier('terra', other.species, other.apex), 'terra')
+              }
+            }
+          }
           if (shot.species === 'volt') {
             const other = this.monsters.find(candidate => candidate !== m && Math.hypot(candidate.x - m.x, candidate.z - m.z) < 5.4)
             if (other) {

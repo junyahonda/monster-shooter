@@ -232,8 +232,10 @@ test('a stale tab merges better records saved by another tab before writing', ()
 })
 
 test('endless records migrate old saves, merge across tabs, and never overwrite expedition records', () => {
-  let data = '{"bestScore":3000,"furthestLevel":6,"completed":true}'
-  const storage = { getItem: () => data, setItem: (_key, value) => { data = value } }
+  const key = 'monster-shooter:progress'
+  const endlessKey = 'monster-shooter:endless-progress'
+  const data = new Map([[key, '{"bestScore":3000,"furthestLevel":6,"completed":true}']])
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
   const legacy = { bestScore: 3000, furthestLevel: 6, completed: true, endlessBestScore: 0, endlessBestLevel: 0 }
   assert.deepEqual(loadProgress(storage), legacy)
   const first = recordProgress(storage, legacy, 5000, 18, false, 'endless')
@@ -242,12 +244,30 @@ test('endless records migrate old saves, merge across tabs, and never overwrite 
   recordProgress(storage, legacy, 4500, 21, false, 'endless')
   const next = recordProgress(storage, legacy, 3500, 9, false)
   assert.deepEqual(loadProgress(storage), { ...next, bestScore: 3500, furthestLevel: 9, endlessBestScore: 5000, endlessBestLevel: 21 })
-  data = '{"endlessBestScore":-1,"endlessBestLevel":"21"}'
+  data.clear()
+  data.set(key, '{"endlessBestScore":-1,"endlessBestLevel":"21"}')
   assert.deepEqual(loadProgress(storage), loadProgress(undefined))
-  data = '{'
+  data.set(key, '{')
   assert.deepEqual(loadProgress(storage), loadProgress(undefined))
   storage.setItem = () => { throw new Error('storage blocked') }
   assert.equal(recordProgress(storage, legacy, 5000, 18, false, 'endless').endlessBestLevel, 18)
+})
+
+test('a legacy tab overwriting expedition progress cannot erase migrated or new endless records', () => {
+  const expeditionKey = 'monster-shooter:progress'
+  const endlessKey = 'monster-shooter:endless-progress'
+  const data = new Map([[expeditionKey, '{"bestScore":3000,"furthestLevel":6,"completed":true,"endlessBestScore":5000,"endlessBestLevel":18}']])
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+  const migrated = loadProgress(storage)
+  assert.deepEqual(JSON.parse(data.get(endlessKey)), { endlessBestScore: 5000, endlessBestLevel: 18 })
+  data.set(expeditionKey, '{"bestScore":3500,"furthestLevel":7,"completed":true}')
+  assert.deepEqual(loadProgress(storage), { ...migrated, bestScore: 3500, furthestLevel: 7 })
+  recordProgress(storage, migrated, 6000, 21, false, 'endless')
+  assert.deepEqual(JSON.parse(data.get(expeditionKey)), { bestScore: 3500, furthestLevel: 7, completed: true })
+  const updated = recordProgress(storage, migrated, 3700, 8, false)
+  assert.deepEqual(JSON.parse(data.get(expeditionKey)), { bestScore: 3700, furthestLevel: 8, completed: true })
+  assert.deepEqual(JSON.parse(data.get(endlessKey)), { endlessBestScore: 6000, endlessBestLevel: 21 })
+  assert.deepEqual(loadProgress(storage), updated)
 })
 
 test('the new abilities damage nearby targets and apply their distinct effects', t => {

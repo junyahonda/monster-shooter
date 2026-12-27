@@ -44,7 +44,10 @@ app.innerHTML = `
   <div id="world"></div><div class="vignette"></div><div id="tags" aria-hidden="true"></div>
   <section id="hud" aria-label="Game HUD" hidden>
     <header class="hud-top">
-      <div class="hud-brand">${reserve}<div><strong id="hud-mode">WILDSPARK RESERVE</strong><small id="zone"></small><small id="hud-record" hidden></small></div></div>
+      <div class="hud-identity">
+        <div class="hud-brand">${reserve}<div><strong id="hud-mode">WILDSPARK RESERVE</strong><small id="zone"></small><small id="hud-record" hidden></small></div></div>
+        <div id="streak-badge" hidden><strong id="streak-label"></strong><div class="streak-track" aria-hidden="true"><i id="streak-fill"></i></div></div>
+      </div>
       <div class="wave"><span>LEVEL</span><strong id="level"></strong><small id="wave"></small><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
       <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button class="sound-toggle" id="hud-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M" title="Toggle sound (M)">SFX</button><button id="pause" aria-label="Pause" title="Pause (Esc or P)">Ⅱ</button></div>
     </header>
@@ -251,6 +254,14 @@ function drawHud() {
   el('cycle-fill').style.width = 100 * game.cycleProgress + '%'
   set('score', String(game.score).padStart(4, '0'))
   set('caught', String(game.caught).padStart(2, '0'))
+  const streakBadge = el('streak-badge')
+  const streak = game.streak, overdrive = game.overdrive
+  streakBadge.hidden = !streak && !overdrive
+  if (!streakBadge.hidden) {
+    streakBadge.classList.toggle('overdrive', overdrive)
+    set('streak-label', streak ? `${overdrive ? 'OVERDRIVE' : 'STREAK'} · ${streak} · ×${game.scoreMultiplier}` : 'OVERDRIVE')
+    el('streak-fill').style.width = 100 * game.streakProgress + '%'
+  }
   const endless = game.mode === 'endless'
   set('hud-mode', endless ? 'ENDLESS MODE' : 'WILDSPARK RESERVE')
   el('hud-record').hidden = !endless

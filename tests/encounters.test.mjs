@@ -35,6 +35,11 @@ test('Apex Solarion has a larger health pool and takes a smaller bonus from its 
   assert.equal(elementalMultiplier('aqua', 'solar'), 1.5)
 })
 
+test('Endless Apex health grows faster than regular monster health', () => {
+  assert.ok(wildMaxHp('legendary', 42, true) > wildMaxHp('legendary', 42, false))
+  assert.ok(wildMaxHp('legendary', 45, true) > wildMaxHp('legendary', 42, true))
+})
+
 test('zones have distinct palettes and formations, and ramp enemy pace and player upgrades', () => {
   assert.equal(levels.length, 10)
   assert.equal(new Set(levels.map(level => level.palette.theme)).size, levels.length)

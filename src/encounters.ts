@@ -123,7 +123,7 @@ const strongAgainst: Record<Species, readonly Species[]> = {
 }
 
 export function wildMaxHp(rarity: Rarity, level: number, apex: boolean) {
-  if (apex) return 420
+  if (apex) return 420 + Math.max(0, level - levels.length) * 32
   return 64 + (level - 1) * 8 + { common: 0, rare: 18, legendary: 32 }[rarity]
 }
 

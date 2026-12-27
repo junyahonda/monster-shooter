@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { ArenaPalette } from './encounters'
+import type { ArenaPalette, ArenaTheme } from './encounters'
 import { roster } from './roster'
 import type { Species } from './roster'
 
@@ -13,6 +13,7 @@ const crystal = new T.OctahedronGeometry(1)
 const statusRingGeo = new T.RingGeometry(.76, .94, 24)
 statusRingGeo.rotateX(-Math.PI / 2)
 const materials = new Map<T.ColorRepresentation, T.MeshStandardMaterial>()
+const glowingMaterials = new Map<string, T.MeshStandardMaterial>()
 
 export function paint(color: T.ColorRepresentation) {
   let material = materials.get(color)
@@ -24,13 +25,13 @@ export function paint(color: T.ColorRepresentation) {
 }
 
 function glowPaint(color: T.ColorRepresentation, intensity = .55) {
-  return new T.MeshStandardMaterial({
-    color,
-    emissive: color,
-    emissiveIntensity: intensity,
-    flatShading: true,
-    roughness: .35,
-  })
+  const key = `${color}:${intensity}`
+  let material = glowingMaterials.get(key)
+  if (!material) {
+    material = new T.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity, flatShading: true, roughness: .35 })
+    glowingMaterials.set(key, material)
+  }
+  return material
 }
 
 function shape(parent: T.Object3D, geometry: T.BufferGeometry, color: T.ColorRepresentation | T.Material,
@@ -54,6 +55,105 @@ export type ArenaHandle = {
   update: (time: number) => void
 }
 
+const atmosphere: Record<ArenaTheme, { sun: string; light: number; stars: number; motes: string }> = {
+  glimmer: { sun: '#ffefc8', light: 1, stars: 0, motes: '#fff7c8' },
+  canopy: { sun: '#eaffad', light: .72, stars: 0, motes: '#caff88' },
+  basin: { sun: '#c0f5ff', light: .84, stars: 0, motes: '#8deeff' },
+  ruins: { sun: '#ffe3ac', light: .63, stars: 0, motes: '#c8ffcb' },
+  frost: { sun: '#e1faff', light: .78, stars: 0, motes: '#ecfaff' },
+  ember: { sun: '#ffc183', light: 1.24, stars: 0, motes: '#ff9b4f' },
+  obsidian: { sun: '#e0aaff', light: .36, stars: .52, motes: '#fc8cbe' },
+  nova: { sun: '#f2b5ff', light: .48, stars: .76, motes: '#e0a4ff' },
+  astral: { sun: '#afeaff', light: .56, stars: 1, motes: '#9ffbff' },
+  solar: { sun: '#ffcb71', light: 1.45, stars: 0, motes: '#ffda74' },
+}
+
+function makeBackdrop(theme: ArenaTheme) {
+  const group = new T.Group()
+  const ring = new T.TorusGeometry(1, .035, 6, 38)
+  const accent = glowPaint(atmosphere[theme].motes, .6)
+  for (let i = 0; i < 10; i++) {
+    const a = (i + .5) * Math.PI / 5
+    const radius = 42 + (i % 3) * 3
+    const vignette = new T.Group()
+    vignette.position.set(Math.sin(a) * radius, 1, -Math.cos(a) * radius)
+    vignette.rotation.y = -a
+    group.add(vignette)
+    const s = .85 + (i % 4) * .15
+    const prop = (geometry: T.BufferGeometry, material: string | T.Material,
+      x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
+      const mesh = shape(vignette, geometry, material, x * s, y * s, z * s, sx * s, sy * s, sz * s)
+      mesh.castShadow = mesh.receiveShadow = false
+      return mesh
+    }
+    switch (theme) {
+      case 'canopy':
+        for (const x of [-4, 3]) {
+          prop(prism, '#446254', x, 5, 0, 1.3, 12, 1.45).rotation.z = x * .05
+          prop(round, '#27654d', x, 11, 0, 6.2, 3.2, 5.8)
+          prop(round, '#5ca765', x + 2, 13, -2, 4.8, 2.4, 4.2)
+          prop(crystal, '#91c56b', x + 2, 7, 2, 1.1, 3.5, .38).rotation.z = .4
+        }
+        break
+      case 'basin':
+        prop(prism, '#567c8e', 1, 4, -2, 8, 12, 6)
+        prop(prism, '#719b9f', 3, 9, -3, 5.6, 4.5, 4.5)
+        for (let j = 0; j < 3; j++) {
+          prop(box, j === 1 ? '#a1f1ec' : '#65c5e0', j - .5, 5.4, 3.1 + .23 * j, 1, 11, .45)
+        }
+        prop(round, '#84dadd', .5, .3, 4.8, 3.3, .42, 2.5)
+        break
+      case 'ruins':
+        for (const x of [-4, 4]) {
+          prop(box, '#a6a389', x, 1, 0, 3.4, 2, 3)
+          prop(prism, '#788e79', x, 4, 0, 1.7, 8, 1.7).rotation.z = i % 3 === 0 ? x * .04 : 0
+          prop(box, '#cbc19a', x, 7.5, 0, 2.9, 1, 2.5)
+        }
+        if (i % 3 !== 0) prop(box, '#a4ad89', 0, 8.5, 0, 11, 1.5, 2.7)
+        prop(box, '#607763', -1, 1, 4, 3.6, 1.3, 2.1).rotation.y = .6
+        break
+      case 'frost':
+        for (const sign of [-1, 1]) {
+          prop(crystal, '#a3d8fa', sign * 4, 5, 0, 2.1, 8, 1.9).rotation.z = sign * .46
+          prop(crystal, '#def8ff', sign * 6, 1.8, 2, 1.3, 3.5, 1.2).rotation.z = -sign * .46
+        }
+        break
+      case 'ember':
+        prop(cone, '#663f48', 0, 4.4, 0, 7, 13, 6)
+        prop(prism, '#43303e', 0, 9, 0, 2.7, 2.2, 2.7)
+        prop(cone, accent, .4, 5.2, 3.6, .9, 9.3, .72).rotation.x = -.3
+        prop(round, '#92645e', -2, 12, -.3, 3, 1.4, 2.3)
+        break
+      case 'obsidian':
+        for (let j = 0; j < 4; j++) {
+          prop(crystal, j === 1 ? '#71527c' : '#312b49', (j - 1.5) * 3.3, 2.2 + j, j % 2, 2.8, 6 + j, 2.1)
+            .rotation.z = -.59 + j * .14
+        }
+        break
+      case 'nova':
+        prop(rock, '#64578b', 0, 8.5, 0, 5.4, 4.8, 3.9).rotation.set(.34, i, .45)
+        prop(crystal, accent, 1, 10, 1.2, 1.65, 3.2, 1.7)
+        prop(rock, '#8571a6', -6.8, 5, 2, 2.1, 2.3, 2)
+        prop(rock, '#736097', 6, 13, -1, 2.7, 2.3, 2.4)
+        break
+      case 'astral':
+        prop(crystal, '#507aaa', 0, 9.4, 0, 2, 7.5, 2).rotation.z = -.18
+        prop(ring, accent, 0, 9.4, 0, 5.2, 5.2, 5.2).rotation.set(.65, .24, -.32)
+        prop(ring, '#adabf8', 0, 9.4, 0, 6.7, 6.7, 6.7).rotation.set(-.8, .24, .34)
+        prop(crystal, '#b8f5ff', -6.2, 6.2, 2.1, .7, 2, .7)
+        break
+      case 'solar':
+        prop(prism, '#a77353', 0, 2.3, 0, 8, 5.2, 5.7)
+        prop(prism, '#ce955e', 0, 6.1, 0, 5.7, 3.4, 4.4)
+        prop(prism, '#ebae67', 0, 8.4, 0, 3.9, 2.2, 3.5)
+        prop(ring, accent, 0, 12.1, 0, 3.2, 3.2, 3.2)
+        prop(crystal, '#ffdc82', 0, 12.1, 0, 1.1, 2.1, 1.1)
+        break
+    }
+  }
+  return group
+}
+
 export function makeArena(scene: T.Scene): ArenaHandle {
   const fog = new T.Fog('#a6e1dc', 38, 118)
   scene.fog = fog
@@ -67,11 +167,15 @@ export function makeArena(scene: T.Scene): ArenaHandle {
       uHorizon: { value: horizon },
       uMidSky: { value: midSky },
       uZenith: { value: zenith },
+      uSunColor: { value: new T.Color() },
+      uSunStrength: { value: 1 },
+      uStars: { value: 0 },
     },
     vertexShader: 'varying vec3 v; void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `
       uniform vec3 uSunDir;
-      uniform vec3 uHorizon, uMidSky, uZenith;
+      uniform vec3 uHorizon, uMidSky, uZenith, uSunColor;
+      uniform float uSunStrength, uStars;
       varying vec3 v;
       void main() {
         vec3 d = normalize(v);
@@ -82,7 +186,17 @@ export function makeArena(scene: T.Scene): ArenaHandle {
         float sunHalo = pow(sunDot, 12.0) * 0.34;
         float sunDisc = smoothstep(0.9965, 0.999, sunDot) * 0.85;
         float horizonWarm = (1.0 - smoothstep(0.0, 0.22, h)) * pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0), 3.0) * 0.22;
-        col += vec3(1.0, 0.92, 0.72) * (sunHalo + sunDisc + horizonWarm);
+        col += uSunColor * uSunStrength * (sunHalo + sunDisc + horizonWarm);
+        if (uStars > 0.0) {
+          vec3 cell = d * 140.0;
+          vec3 id = floor(cell);
+          float seed = fract(sin(dot(id, vec3(12.9898, 78.233, 45.164))) * 43758.5453);
+          float star = 1.0 - smoothstep(0.04, 0.29, length(fract(cell) - 0.5));
+          float band = exp(-abs(d.y - 0.32 + d.x * 0.3) * 11.0);
+          col += uStars * smoothstep(0.01, 0.31, h) * (
+            vec3(0.42, 0.26, 0.68) * band * (0.35 + 0.2 * sin(d.z * 9.0))
+            + vec3(0.74, 0.9, 1.0) * star * step(0.96, seed));
+        }
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -140,12 +254,17 @@ export function makeArena(scene: T.Scene): ArenaHandle {
   ground.receiveShadow = true
   scene.add(ground)
 
+  const meadow = new T.Group()
+  const backdrops = new Map<ArenaTheme, T.Group>()
+  let activeBackdrop: T.Group | undefined
+  scene.add(meadow)
+
   // Inner ridge crags
   for (let i = 0; i < 35; i++) {
     const a = i * Math.PI * 2 / 35, r = 38 + rand() * 14
     const x = Math.cos(a) * r, z = Math.sin(a) * r
     const h = 4 + rand() * 12
-    const crag = shape(scene, rock, i % 3 === 0 ? '#528c92' : i % 3 === 1 ? '#6ca19d' : '#7cb0a2', x, 3.2, z, 3.2 + rand() * 5.8, h, 4 + rand() * 5)
+    const crag = shape(meadow, rock, i % 3 === 0 ? '#528c92' : i % 3 === 1 ? '#6ca19d' : '#7cb0a2', x, 3.2, z, 3.2 + rand() * 5.8, h, 4 + rand() * 5)
     crag.rotation.y = rand() * 6
     crag.castShadow = false
   }
@@ -155,12 +274,12 @@ export function makeArena(scene: T.Scene): ArenaHandle {
     const a = (i + .4) * Math.PI * 2 / 24, r = 68 + rand() * 18
     const x = Math.cos(a) * r, z = Math.sin(a) * r
     const h = 14 + rand() * 18
-    const peak = shape(scene, cone, i % 2 ? '#6ca8ae' : '#7db7b8', x, h * .42 - 1, z, 11 + rand() * 8, h, 10 + rand() * 7)
+    const peak = shape(meadow, cone, i % 2 ? '#6ca8ae' : '#7db7b8', x, h * .42 - 1, z, 11 + rand() * 8, h, 10 + rand() * 7)
     peak.rotation.y = rand() * 6
     peak.castShadow = false
     peak.receiveShadow = false
     if (h > 22) {
-      const cap = shape(scene, cone, '#d7f3ef', x, h * .82 - 1, z, 4.2, h * .24, 3.9)
+      const cap = shape(meadow, cone, '#d7f3ef', x, h * .82 - 1, z, 4.2, h * .24, 3.9)
       cap.rotation.y = peak.rotation.y
       cap.castShadow = false
       cap.receiveShadow = false
@@ -179,10 +298,10 @@ export function makeArena(scene: T.Scene): ArenaHandle {
     if (Math.hypot(x, z + 3) < 14 || (Math.abs(x) < 4 && z > -29)) continue
     if (landmarkClearances.some(([lx, lz, lr]) => Math.hypot(x - lx, z - lz) < lr)) continue
     const y = height(x, z), s = .65 + rand() * 1.25
-    const trunk = shape(scene, prism, '#8d6d49', x, y + 1.02 * s, z, .23 * s, 2.1 * s, .23 * s)
+    const trunk = shape(meadow, prism, '#8d6d49', x, y + 1.02 * s, z, .23 * s, 2.1 * s, .23 * s)
     trunk.rotation.z = .14
     for (let j = 0; j < 3; j++) {
-      const branch = shape(scene, cone, ['#379373', '#4ca67e', '#7fb977'][j], x - .13 * j, y + (1.95 + j * .64) * s, z, (1.44 - j * .23) * s, (1.83 - j * .14) * s, (1.4 - j * .23) * s)
+      const branch = shape(meadow, cone, ['#379373', '#4ca67e', '#7fb977'][j], x - .13 * j, y + (1.95 + j * .64) * s, z, (1.44 - j * .23) * s, (1.83 - j * .14) * s, (1.4 - j * .23) * s)
       branch.rotation.y = i + j * .42
     }
   }
@@ -362,12 +481,32 @@ export function makeArena(scene: T.Scene): ArenaHandle {
 
   return {
     setPalette(palette) {
+      const { theme } = palette
+      const profile = atmosphere[theme]
+      meadow.visible = grass.visible = flowers.visible = theme === 'glimmer' || theme === 'canopy'
+      cloudGroup.visible = profile.stars === 0
+      activeBackdrop?.removeFromParent()
+      activeBackdrop = undefined
+      if (theme !== 'glimmer') {
+        let backdrop = backdrops.get(theme)
+        if (!backdrop) {
+          backdrop = makeBackdrop(theme)
+          backdrops.set(theme, backdrop)
+        }
+        activeBackdrop = backdrop
+        scene.add(backdrop)
+      }
+      sky.material.uniforms.uStars.value = profile.stars
+      sky.material.uniforms.uSunStrength.value = profile.light
+      sky.material.uniforms.uSunColor.value.setStyle(profile.sun, T.LinearSRGBColorSpace)
+      sun.color.set(profile.sun)
+      sun.intensity = 1.25 + profile.light
+      motes.material.color.set(profile.motes)
       horizon.setStyle(palette.horizon, T.LinearSRGBColorSpace)
       midSky.setStyle(palette.sky, T.LinearSRGBColorSpace)
       zenith.setStyle(palette.zenith, T.LinearSRGBColorSpace)
       fog.color.set(palette.horizon)
       ground.material.color.set(palette.ground)
-      grass.material = flowers.material = paint(palette.ground)
       cloudTop.color.set(palette.horizon)
       cloudShade.color.set(palette.sky).lerp(cloudTop.color, .55)
     },
@@ -427,6 +566,10 @@ export function makeCreature(species: Species): CreatureRig {
     cryo: ['#9e86e0', '#e1d3ff', '#6256ab'],
     plasma: ['#8858b9', '#f6b0ff', '#453474'],
     solar: ['#e8953d', '#fff1a8', '#a84d34'],
+    terra: ['#a67351', '#f6d098', '#593e42'],
+    gale: ['#42af91', '#d7ffdb', '#257384'],
+    umbra: ['#564183', '#e3a9ff', '#27203c'],
+    aether: ['#4f99cb', '#d4ffff', '#3d537f'],
   }
   const [base, light, dark] = palette[species]
 
@@ -447,7 +590,7 @@ export function makeCreature(species: Species): CreatureRig {
   group.add(body)
 
   // Torso & belly
-  shape(body, species === 'cryo' ? round : sphere, base, 0, .7, -.13, .57, .62, .52)
+  shape(body, species === 'cryo' || species === 'terra' ? round : sphere, base, 0, .7, -.13, .57, .62, .52)
   shape(body, sphere, light, 0, .63, .27, .38, .40, .27)
 
   // Articulated feet
@@ -503,6 +646,23 @@ export function makeCreature(species: Species): CreatureRig {
       for (let i = 0; i < 3; i++) {
         shape(body, crystal, i === 1 ? light : base, (.66 + .11 * i) * sign, 1.1 - .21 * i, -.35, .155, .64, .22).rotation.z = (-.7 - .3 * i) * sign
       }
+    } else if (species === 'terra') {
+      shape(head, rock, dark, .4 * sign, .32, -.02, .28, .25, .36)
+      shape(body, rock, base, .6 * sign, .9, -.05, .36, .38, .41).rotation.z = -.45 * sign
+      shape(body, round, dark, .41 * sign, .84, -.37, .37, .46, .37)
+    } else if (species === 'gale') {
+      for (let i = 0; i < 3; i++) {
+        shape(body, crystal, i === 0 ? base : light, (.77 + i * .12) * sign, 1.04 - i * .17, -.39,
+          .18, .60 - i * .07, .14).rotation.z = (-1.0 - i * .25) * sign
+      }
+    } else if (species === 'umbra') {
+      shape(head, cone, dark, .42 * sign, .43, -.13, .22, .67, .23).rotation.z = -.67 * sign
+      shape(body, sphere, light, .84 * sign, .91, -.20, .14, .14, .14)
+    } else if (species === 'aether') {
+      for (let i = 0; i < 3; i++) {
+        shape(body, crystal, i === 1 ? '#c4b0ff' : light, (.74 + i * .16) * sign, 1.25 - i * .27, -.38,
+          .13, .78 - i * .09, .19).rotation.z = (-.55 - i * .57) * sign
+      }
     } else {
       shape(head, round, dark, .38 * sign, .48, -.12, .26, .45, .16).rotation.z = -.58 * sign
     }
@@ -546,6 +706,14 @@ export function makeCreature(species: Species): CreatureRig {
       const a = i * Math.PI / 3
       shape(accent, crystal, light, Math.sin(a) * .28, .65 + Math.cos(a) * .28, 0, .07, .23, .09).rotation.z = -a
     }
+  }
+  if (species === 'gale') {
+    shape(accent, crystal, light, 0, .54, -.12, .12, .44, .19).rotation.x = -.52
+    shape(head, cone, '#ffd77d', 0, -.08, .46, .105, .21, .095).rotation.x = Math.PI / 2
+  }
+  if (species === 'umbra' || species === 'aether') {
+    shape(accent, species === 'umbra' ? sphere : crystal, glowPaint(light, .8), 0, .63, .04, .14,
+      species === 'umbra' ? .14 : .33, .14)
   }
 
   // Articulated tail

@@ -6,6 +6,10 @@ export const roster = {
   cryo: { name: 'Cryogem', element: 'Ice', rarity: 'common', color: '#c9aeff', glyph: '❄', ammo: 'Piercing shards', ability: 'Blizzard', cooldown: 14, rate: .46, damage: 20 },
   plasma: { name: 'Novaray', element: 'Plasma', rarity: 'rare', color: '#ef9aff', glyph: '✧', ammo: 'Twin pulses', ability: 'Gravity Well', cooldown: 13, rate: .44, damage: 23 },
   solar: { name: 'Solarion', element: 'Solar', rarity: 'legendary', color: '#ffc767', glyph: '☀', ammo: 'Piercing sunlance', ability: 'Solar Flare', cooldown: 15, rate: .48, damage: 34 },
+  terra: { name: 'Terraclaw', element: 'Earth', rarity: 'common', color: '#d9aa79', glyph: '◆', ammo: 'Boulder rounds', ability: 'Quake Slam', cooldown: 14, rate: .54, damage: 22 },
+  gale: { name: 'Galefinch', element: 'Wind', rarity: 'common', color: '#8af2d4', glyph: '≋', ammo: 'Wind blades', ability: 'Cyclone', cooldown: 12, rate: .22, damage: 12 },
+  umbra: { name: 'Umbravex', element: 'Shadow', rarity: 'rare', color: '#bb8fff', glyph: '☾', ammo: 'Seeking shadow bolts', ability: 'Eclipse Rift', cooldown: 15, rate: .39, damage: 21 },
+  aether: { name: 'Aetherwing', element: 'Aether', rarity: 'legendary', color: '#85f6ff', glyph: '✦', ammo: 'Piercing prism bolts', ability: 'Astral Storm', cooldown: 17, rate: .51, damage: 32 },
 } as const
 
 export type Species = keyof typeof roster

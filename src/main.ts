@@ -1,6 +1,7 @@
 import { Sfx } from './audio'
 import { Game } from './game'
 import { fireInterval, levelRepair, levels, suitIntegrity } from './encounters'
+import type { GameMode } from './encounters'
 import { loadProgress, recordProgress } from './progress'
 import { rarityLabel, roster } from './roster'
 import type { Species } from './roster'
@@ -14,7 +15,9 @@ const arrow = icon('M4 12h15m-6-6 6 6-6 6')
 const target = icon('M12 2v5m0 10v5M2 12h5m10 0h5m-3-5a8 8 0 1 1-11-1', 19)
 const capture = icon('M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m0-9a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z', 19)
 const twoDigits = (n: number) => String(n).padStart(2, '0')
-const zoneLabel = (level: number) => `${twoDigits(level)} / ${levels[level - 1].name.toUpperCase()}`
+const zoneLabel = (level: number, name: string) => `${twoDigits(level)} / ${name.toUpperCase()}`
+const expeditionBrief = `Defeat wild monsters to recruit them into your blaster. Clear ${levels.length} zones, upgrade your suit and blaster, and defeat Apex Solarion to secure the reserve.`
+const endlessBrief = 'Survive an escalating circuit through every arena. Keep your crew between zones and face an Apex every third zone. How far can you go?'
 const rarityBadge = (species: Species) => {
   const { rarity } = roster[species]
   return `<em class="rarity" data-rarity="${rarity}">${rarityLabel[rarity]}</em>`
@@ -28,6 +31,10 @@ const portrait = (kind: Species) => {
     cryo: 'M9 24 5 12l9 3 4-8 7 9 10-13 4 10-1 10',
     plasma: 'M8 25 1 11l18 8 5-9 5 9 18-8-7 14',
     solar: 'M8 25 5 12l10 5 3-10 6 7 5-11 5 13 9-7-3 16',
+    terra: 'M7 26 4 16l6-7 8 2 6-5 7 5 8-2 5 8-3 9',
+    gale: 'M9 26 2 14l14 4 8-13 5 12 17-4-8 13',
+    umbra: 'M9 25 4 5q11 2 14 13m12 0Q34 7 44 5l-5 20',
+    aether: 'M8 25 1 12l12 3-1-9 9 8 3-11 4 11 9-8-1 9 11-3-7 13',
   }
   return `<svg aria-hidden="true" viewBox="0 0 48 44" fill="none"><path d="${top[kind]}" fill="currentColor" stroke="#102739" stroke-width="2.2" stroke-linejoin="round"/><path d="M6 27c0-8 7-13 18-13s18 5 18 13-7 13-18 13S6 35 6 27Z" fill="currentColor" stroke="#102739" stroke-width="2.2"/><path d="M14 28c0-3 2.1-5 4.2-5s3.8 2 3.8 5-1.5 5-3.8 5-4.2-2-4.2-5Zm12 0c0-3 1.5-5 3.8-5s4.2 2 4.2 5-2 5-4.2 5-3.8-2-3.8-5Z" fill="#102739"/><path d="M16.7 26h.1m11.9 0h.1" stroke="#fff8d7" stroke-linecap="round" stroke-width="2.5"/><path d="M22 34q2 2 4 0" stroke="#102739" stroke-linecap="round" stroke-width="1.5"/></svg>`
 }
@@ -37,7 +44,7 @@ app.innerHTML = `
   <div id="world"></div><div class="vignette"></div><div id="tags" aria-hidden="true"></div>
   <section id="hud" aria-label="Game HUD" hidden>
     <header class="hud-top">
-      <div class="hud-brand">${reserve}<div><strong>WILDSPARK RESERVE</strong><small id="zone"></small></div></div>
+      <div class="hud-brand">${reserve}<div><strong id="hud-mode">WILDSPARK RESERVE</strong><small id="zone"></small><small id="hud-record" hidden></small></div></div>
       <div class="wave"><span>LEVEL</span><strong id="level"></strong><small id="wave"></small><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
       <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button class="sound-toggle" id="hud-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M" title="Toggle sound (M)">SFX</button><button id="pause" aria-label="Pause" title="Pause (Esc or P)">Ⅱ</button></div>
     </header>
@@ -63,9 +70,15 @@ app.innerHTML = `
       <div class="intro">
         <div class="overline"><i></i> WILDSPARK RESERVE &nbsp; / &nbsp; FIELD OPS</div>
         <h1 id="headline">MONSTER<br><em>SHOOTER</em><span>.</span></h1>
-        <p id="description">Defeat wild monsters to recruit them into your blaster. Clear ${levels.length} zones, upgrade your suit and blaster, and defeat Apex Solarion to secure the reserve.</p>
+        <p id="description">${expeditionBrief}</p>
+        <fieldset class="mode-picker" id="mode-picker">
+          <legend>SELECT MODE</legend>
+          <label><input type="radio" name="game-mode" value="expedition" checked><span>Expedition</span></label>
+          <label><input type="radio" name="game-mode" value="endless"><span>Endless Mode</span></label>
+        </fieldset>
         <button class="deploy" id="deploy"><span id="deploy-label">Enter the reserve</span>${arrow}</button>
         <div class="desktop-note" id="progress-record" hidden></div>
+        <div class="desktop-note endless-record" id="endless-record"></div>
         <div class="desktop-note" id="desktop-note">DESKTOP PLAY &nbsp; / &nbsp; KEYBOARD + MOUSE</div>
       </div>
       <aside class="field-card" aria-label="Field guide">
@@ -82,7 +95,7 @@ app.innerHTML = `
         </section>
       </aside>
     </div>
-    <footer class="screen-footer"><span><i></i> ZONE <b id="menu-zone">${zoneLabel(1)}</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
+    <footer class="screen-footer"><span><i></i> ZONE <b id="menu-zone">${zoneLabel(1, levels[0].name)}</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
   </section>
   <dialog id="swap" aria-labelledby="swap-title" aria-describedby="swap-help">
     <div class="swap-kicker">◈ &nbsp; CAPTURE COMPLETE · PARTY FULL</div>
@@ -101,6 +114,9 @@ function set(id: string, value: string) {
 const screen = el('screen')
 const hud = el('hud')
 const deploy = el<HTMLButtonElement>('deploy')
+const modePicker = el<HTMLFieldSetElement>('mode-picker')
+let selectedMode: GameMode = 'expedition'
+let hasStarted = false
 const volume = el<HTMLInputElement>('volume')
 const sensitivity = el<HTMLInputElement>('sensitivity')
 const storage = (() => { try { return window.localStorage } catch { return undefined } })()
@@ -165,14 +181,22 @@ document.addEventListener('keydown', event => {
 })
 drawSettings()
 
+const endlessRecord = () => `BEST ${progress.endlessBestScore} · LV.${progress.endlessBestLevel}`
+
 function drawProgress() {
   el('progress-record').hidden = progress.furthestLevel === 0
   set('progress-record', `BEST SCORE ${progress.bestScore} · ${progress.completed ? 'RESERVE SECURED' : `FURTHEST LEVEL ${progress.furthestLevel} / ${levels.length}`}`)
+  set('endless-record', 'ENDLESS ' + endlessRecord())
 }
 drawProgress()
 
 function saveRunProgress() {
-  progress = recordProgress(storage, progress, game.score, game.level, game.result === 'won')
+  progress = recordProgress(storage, progress, game.score, game.level, game.result === 'won', game.mode)
+}
+
+function advanceEndless() {
+  if (!game.advanceLevel()) return
+  toast(`Level ${game.level} · ${game.zone.name}`)
 }
 
 function toast(text: string) {
@@ -185,7 +209,10 @@ function toast(text: string) {
 function drawHud() {
   if (!game.running) return
   saveRunProgress()
-  if (game.levelComplete) { pause('level'); return }
+  if (game.levelComplete) {
+    if (game.mode === 'endless') advanceEndless()
+    else { pause('level'); return }
+  }
   const notice = game.catchNotice
   const showNotice = notice && notice.until > game.time
   const catchNotice = el('catch-notice')
@@ -224,8 +251,12 @@ function drawHud() {
   el('cycle-fill').style.width = 100 * game.cycleProgress + '%'
   set('score', String(game.score).padStart(4, '0'))
   set('caught', String(game.caught).padStart(2, '0'))
-  set('zone', zoneLabel(game.level))
-  set('level', `${twoDigits(game.level)} / ${twoDigits(levels.length)}`)
+  const endless = game.mode === 'endless'
+  set('hud-mode', endless ? 'ENDLESS MODE' : 'WILDSPARK RESERVE')
+  el('hud-record').hidden = !endless
+  if (endless) set('hud-record', endlessRecord())
+  set('zone', zoneLabel(game.level, game.zone.name))
+  set('level', endless ? twoDigits(game.level) : `${twoDigits(game.level)} / ${twoDigits(levels.length)}`)
   set('wave', `WAVE ${game.wave} / ${game.zone.waves.length}`)
   const waveProgress = `${game.inWave}/${game.waveSize}`
   if (el('wave-progress').dataset.count !== waveProgress) {
@@ -283,12 +314,14 @@ function pause(mode: 'paused' | 'level' | 'end', announce = true) {
   hud.hidden = true
   screen.hidden = false
   deploy.disabled = false
+  modePicker.hidden = mode !== 'end'
+  modePicker.disabled = false
   saveRunProgress()
   drawProgress()
-  set('menu-zone', zoneLabel(game.level))
+  set('menu-zone', zoneLabel(game.level, game.zone.name))
   if (mode === 'end') {
     el('headline').innerHTML = won ? 'RESERVE<br><em>SECURED</em><span>.</span>' : 'SUIT<br><em>OFFLINE</em><span>.</span>'
-    set('description', `${won ? `All ${levels.length} zones secured and Apex Solarion defeated` : `Reached level ${game.level}: ${game.zone.name}`} · ${game.caught} caught · ${game.score} score.${won && game.catchNotice ? ` ${game.catchNotice.text}` : ''}`)
+    set('description', `${won ? `All ${levels.length} zones secured and Apex Solarion defeated` : `${game.mode === 'endless' ? 'Endless Mode · ' : ''}Reached level ${game.level}: ${game.zone.name}`} · ${game.caught} caught · ${game.score} score.${won && game.catchNotice ? ` ${game.catchNotice.text}` : ''}`)
     set('deploy-label', 'Start a new run')
   } else if (mode === 'level') {
     const next = game.level + 1
@@ -298,7 +331,7 @@ function pause(mode: 'paused' | 'level' | 'end', announce = true) {
   } else {
     el('headline').innerHTML = 'FIELD OPS<br><em>PAUSED</em><span>.</span>'
     set('description', 'Resume to keep firing. Your crew auto-cycles and defeated monsters have a chance to join.')
-    set('deploy-label', 'Resume expedition')
+    set('deploy-label', game.mode === 'endless' ? 'Resume Endless Mode' : 'Resume expedition')
   }
   if (document.hasFocus()) deploy.focus({ preventScroll: true })
 }
@@ -325,6 +358,7 @@ try {
   console.error('Monster Shooter could not initialize WebGL', error)
   set('description', 'WebGL 2 is required. Enable hardware acceleration or try a browser with WebGL 2 support, then reload.')
   deploy.disabled = true
+  modePicker.disabled = true
 }
 
 if (game!) {
@@ -335,8 +369,9 @@ if (game!) {
   let legacyLockRequest = false
   const start = (mode: 'locked' | 'drag') => {
     aimMode = mode
-    if (game.result) game.reset()
+    if (!hasStarted || game.result) game.reset(selectedMode)
     else if (game.levelComplete) game.advanceLevel()
+    hasStarted = true
     game.running = true
     screen.hidden = true
     hud.hidden = false
@@ -355,6 +390,7 @@ if (game!) {
     aimMode = 'requesting'
     const attempt = ++lockAttempt
     deploy.disabled = true
+    modePicker.disabled = true
     unlock = audio.unlock()
     legacyLockRequest = false
     try {
@@ -376,7 +412,10 @@ if (game!) {
     swap.close()
     if (game.result) { deploy.focus({ preventScroll: true }); return }
     if (game.pendingCatch) { drawHud(); return }
-    if (game.levelComplete) { pause('level'); return }
+    if (game.levelComplete) {
+      if (game.mode === 'endless') advanceEndless()
+      else { pause('level'); return }
+    }
     if (resume) {
       game.running = false
       requestAim()
@@ -392,6 +431,12 @@ if (game!) {
 
   deploy.addEventListener('click', () => {
     if (aimMode === 'menu') requestAim()
+  })
+  modePicker.addEventListener('change', event => {
+    const input = event.target as HTMLInputElement
+    selectedMode = input.value === 'endless' ? 'endless' : 'expedition'
+    if (!hasStarted) set('description', selectedMode === 'endless' ? endlessBrief : expeditionBrief)
+    set('deploy-label', selectedMode === 'endless' ? 'Start Endless Mode' : 'Enter the reserve')
   })
   document.addEventListener('pointerlockchange', () => {
     if (isLocked()) {

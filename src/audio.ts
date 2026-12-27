@@ -41,6 +41,26 @@ const elements: Record<Species, Record<ElementSfx, Voice[]>> = {
     hit: [['sawtooth', 370, 62, .15, .16], ['noise', 2400, 250, .13, .22]],
     ability: [['triangle', 220, 880, .34, .23], ['sine', 440, 1320, .35, .18, .09], ['noise', 2100, 340, .42, .25, .18]],
   },
+  terra: {
+    shot: [['triangle', 160, 48, .19, .24], ['noise', 540, 180, .17, .22]],
+    hit: [['noise', 800, 180, .12, .25]],
+    ability: [['sawtooth', 75, 38, .42, .17], ['noise', 700, 120, .46, .26]],
+  },
+  gale: {
+    shot: [['noise', 2500, 620, .10, .23]],
+    hit: [['triangle', 630, 260, .08, .15]],
+    ability: [['noise', 580, 2200, .37, .24], ['noise', 2100, 370, .40, .20, .16]],
+  },
+  umbra: {
+    shot: [['sine', 270, 115, .18, .24], ['sine', 520, 155, .20, .14]],
+    hit: [['triangle', 190, 73, .15, .18]],
+    ability: [['sine', 105, 44, .47, .28], ['triangle', 210, 56, .44, .13, .09]],
+  },
+  aether: {
+    shot: [['triangle', 1180, 530, .16, .20], ['sine', 1770, 795, .21, .14]],
+    hit: [['sine', 1000, 360, .14, .20]],
+    ability: [['sine', 520, 783, .38, .22], ['triangle', 780, 1175, .40, .17, .13], ['sine', 1040, 1565, .43, .14, .24]],
+  },
 }
 
 const common: Record<CommonSfx, Voice[]> = {

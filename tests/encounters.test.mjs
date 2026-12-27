@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { elementalMultiplier, fireInterval, levels, suitIntegrity, wildAttacks, wildMaxHp } from '../src/encounters.ts'
+import { createServer } from 'vite'
+import { after, before, test } from 'node:test'
 import { roster, startingParty } from '../src/roster.ts'
 
-const waves = levels.flatMap(level => level.waves)
+let server, elementalMultiplier, fireInterval, getEndlessZone, levels, suitIntegrity, wildAttacks, wildMaxHp, waves
+before(async () => {
+  server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false, watch: null } })
+  ;({ elementalMultiplier, fireInterval, getEndlessZone, levels, suitIntegrity, wildAttacks, wildMaxHp } =
+    await server.ssrLoadModule('/src/encounters.ts'))
+  waves = levels.flatMap(level => level.waves)
+})
+after(async () => server?.close())
 
 test('elemental ammo rewards counters, resists mirrors, and leaves unrelated elements neutral', () => {
   assert.equal(elementalMultiplier('aqua', 'pyro'), 1.5)
@@ -23,13 +30,14 @@ test('a small opening squad ramps into a mixed final encounter with one countera
 
 test('Apex Solarion has a larger health pool and takes a smaller bonus from its water weakness', () => {
   assert.equal(wildMaxHp('legendary', levels.length, true), 420)
-  assert.equal(wildMaxHp('legendary', levels.length, false), 136)
+  assert.equal(wildMaxHp('legendary', levels.length, false), 168)
   assert.equal(elementalMultiplier('aqua', 'solar', true), 1.25)
   assert.equal(elementalMultiplier('aqua', 'solar'), 1.5)
 })
 
 test('zones have distinct palettes and formations, and ramp enemy pace and player upgrades', () => {
-  assert.equal(levels.length, 6)
+  assert.equal(levels.length, 10)
+  assert.equal(new Set(levels.map(level => level.palette.theme)).size, levels.length)
   assert.ok(levels.every(level => level.waves.length === 2))
   assert.equal(new Set(levels.map(level => level.palette.sky)).size, levels.length)
   assert.equal(new Set(levels.map(level => level.formation)).size, 3)
@@ -42,11 +50,42 @@ test('zones have distinct palettes and formations, and ramp enemy pace and playe
 })
 
 test('every wild attack has a windup and recovery, with different melee ranges and ranged speeds', () => {
+  assert.deepEqual(Object.keys(wildAttacks).sort(), Object.keys(roster).sort())
   for (const attack of Object.values(wildAttacks)) {
     assert.ok(attack.windup >= .7 && attack.recovery > attack.windup)
   }
   assert.ok(wildAttacks.leaf.range > wildAttacks.pyro.range)
   assert.ok(wildAttacks.volt.speed > wildAttacks.cryo.speed)
+})
+
+test('endless cycles the arena themes, grows waves and rarity, and picks exactly one periodic apex', () => {
+  const opening = getEndlessZone(1)
+  const later = getEndlessZone(levels.length + 1)
+  assert.deepEqual(Array.from({ length: levels.length }, (_, i) => getEndlessZone(i + 1).palette), levels.map(level => level.palette))
+  assert.equal(later.palette, opening.palette)
+  assert.ok(later.pace > opening.pace)
+  assert.ok(later.waves[0].members.length > opening.waves[0].members.length)
+  assert.ok(opening.waves.flatMap(wave => wave.members).every(id => roster[id].rarity === 'common'))
+  assert.ok(later.waves.flatMap(wave => wave.members).some(id => roster[id].rarity === 'rare'))
+  assert.ok(later.waves.flatMap(wave => wave.members).some(id => roster[id].rarity === 'legendary'))
+  for (let level = 1; level <= 24; level++) {
+    const zone = getEndlessZone(level)
+    assert.deepEqual(getEndlessZone(level), zone)
+    assert.equal(zone.waves.filter(wave => wave.apex).length, level % 3 === 0 ? 1 : 0)
+    const final = zone.waves.at(-1)
+    assert.equal(final.members.filter(id => id === final.apex).length, level % 3 === 0 ? 1 : 0)
+  }
+  assert.notEqual(getEndlessZone(3).waves.at(-1).apex, getEndlessZone(6).waves.at(-1).apex)
+})
+
+test('endless falls back to the first arena for invalid levels and bounds late-stage waves and firing intervals', () => {
+  for (const level of [0, -1, 1.5, NaN, Infinity]) assert.deepEqual(getEndlessZone(level), getEndlessZone(1))
+  const late = getEndlessZone(10_000)
+  assert.ok(late.waves.every(wave => wave.members.length === 8))
+  assert.equal(late.pace, getEndlessZone(20_000).pace)
+  assert.equal(fireInterval(1), 1)
+  assert.equal(fireInterval(10), .64)
+  assert.equal(fireInterval(10_000), .45)
 })
 
 test('rare and legendary monsters have stronger player ammo and ranged attacks, and appear before the apex', () => {

@@ -72,6 +72,8 @@ function makeBackdrop(theme: ArenaTheme) {
   const group = new T.Group()
   const ring = new T.TorusGeometry(1, .035, 6, 38)
   const accent = glowPaint(atmosphere[theme].motes, .6)
+  const bounds = new T.Box3()
+  const clearance = 37
   for (let i = 0; i < 10; i++) {
     const a = (i + .5) * Math.PI / 5
     const radius = 42 + (i % 3) * 3
@@ -149,6 +151,17 @@ function makeBackdrop(theme: ArenaTheme) {
         prop(ring, accent, 0, 12.1, 0, 3.2, 3.2, 3.2)
         prop(crystal, '#ffdc82', 0, 12.1, 0, 1.1, 2.1, 1.1)
         break
+    }
+    if (vignette.children.length) {
+      bounds.setFromObject(vignette)
+      const { x, z } = vignette.position
+      const inwardX = x < 0 ? -bounds.max.x : bounds.min.x
+      const inwardZ = z < 0 ? -bounds.max.z : bounds.min.z
+      const offset = Math.abs(x) >= Math.abs(z)
+        ? Math.max(0, clearance - inwardX) / Math.abs(x)
+        : Math.max(0, clearance - inwardZ) / Math.abs(z)
+      vignette.position.x += x * offset
+      vignette.position.z += z * offset
     }
   }
   return group

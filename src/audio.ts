@@ -2,7 +2,7 @@ import type { Species } from './roster'
 
 type Voice = [wave: OscillatorType | 'noise', start: number, end: number, length: number, gain: number, delay?: number]
 type ElementSfx = 'shot' | 'hit' | 'ability'
-type CommonSfx = 'caught' | 'escaped' | 'hurt' | 'switch' | 'resume' | 'pause' | 'end' | 'toggle'
+type CommonSfx = 'caught' | 'escaped' | 'hurt' | 'switch' | 'resume' | 'pause' | 'end' | 'toggle' | 'overdrive' | 'pickup'
 export type Sound = [kind: ElementSfx, element: Species] | [kind: CommonSfx]
 
 const elements: Record<Species, Record<ElementSfx, Voice[]>> = {
@@ -72,6 +72,8 @@ const common: Record<CommonSfx, Voice[]> = {
   pause: [['triangle', 440, 230, .13, .17]],
   end: [['triangle', 330, 220, .22, .2], ['triangle', 196, 98, .32, .16, .15]],
   toggle: [['sine', 510, 710, .11, .20]],
+  overdrive: [['sawtooth', 165, 330, .22, .12], ['triangle', 659, 988, .23, .20, .06], ['sine', 1047, 1319, .28, .19, .14]],
+  pickup: [['triangle', 620, 930, .13, .20], ['sine', 1160, 1480, .19, .17, .06]],
 }
 
 export class Sfx {

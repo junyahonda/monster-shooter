@@ -24,6 +24,99 @@ function gameWith(...monsters) {
 
 function wild(species, hp) { return { species, hp, x: 0, z: 0, group: new Group() } }
 
+test('a fifth defeat boosts score and arms Overdrive for the next shot', t => {
+  t.mock.method(Math, 'random', () => 1)
+  const targets = Array.from({ length: 6 }, () => wild('pyro', 1))
+  const game = gameWith(...targets)
+  game.sound = t.mock.fn()
+  for (const target of targets.slice(0, 5)) {
+    game.damage(target, 1)
+    game.time++
+  }
+  assert.equal(game.score, 750)
+  assert.equal(game.streak, 5)
+  assert.equal(game.overdrive, true)
+  assert.ok(game.sound.mock.calls.some(call => call.arguments[0] === 'overdrive'))
+  game.camera = new PerspectiveCamera()
+  game.vec = new Vector3()
+  game.gun = { muzzle: new Group() }
+  game.flash = { material: { color: { set() {} } } }
+  game.yaw = game.pitch = game.nextFire = 0
+  game.projectile = t.mock.fn()
+  game.fire()
+  assert.equal(game.nextFire, 5 + .19 * .72)
+  assert.equal(game.projectile.mock.calls[0].arguments[7], 13 * 1.25)
+  game.time = 10
+  assert.equal(game.streak, 0)
+  assert.equal(game.overdrive, false)
+})
+
+test('a shiny can be caught at higher odds and auto-links even with a full party', t => {
+  t.mock.method(Math, 'random', () => .4)
+  const target = Object.assign(wild('plasma', 20), { shiny: true })
+  const game = gameWith(target)
+  addCatch(game.party, 'leaf')
+  addCatch(game.party, 'cryo')
+  game.damage(target, 20)
+  assert.equal(game.caught, 1)
+  assert.equal(game.score, 300)
+  assert.equal(game.pendingCatch, null)
+  assert.deepEqual(game.party[1], { species: 'plasma', level: 2 })
+  assert.match(game.catchNotice.text, /★ Shiny Novaray Lv\.2/)
+})
+
+test('Wildspark spawns once on schedule and is collected by walking, clamping repair', t => {
+  t.mock.method(Math, 'random', () => .1)
+  const game = gameWith()
+  game.camera = new PerspectiveCamera()
+  game.scene = new Scene()
+  game.vec = new Vector3()
+  game.spawn = t.mock.fn()
+  game.yaw = 0
+  game.hp = 90
+  game.spawnWave()
+  game.time = 2.49
+  game.updateSpark()
+  assert.equal(game.spark, undefined)
+  game.time = 2.5
+  game.updateSpark()
+  const orb = game.spark
+  game.camera.position.copy(orb.position)
+  game.camera.position.y += .64
+  game.updateSpark()
+  assert.equal(game.hp, 100)
+  assert.equal(orb.parent, null)
+  game.time = 6
+  game.updateSpark()
+  assert.equal(game.spark, undefined)
+})
+
+test('only ammo can shoot a Wildspark, and a piercing shot continues after pickup', t => {
+  t.mock.method(Math, 'random', () => .5)
+  const game = gameWith()
+  game.camera = new PerspectiveCamera()
+  game.camera.position.z = 8
+  game.scene = new Scene()
+  game.vec = new Vector3()
+  game.spark = new Group()
+  game.spark.position.y = 2
+  game.scene.add(game.spark)
+  const shot = kind => {
+    const mesh = new Group()
+    mesh.position.set(0, 2, 2)
+    return { kind, species: kind === 'ammo' ? 'cryo' : undefined, mesh, life: 1, velocity: new Vector3(0, 0, -80), hit: new Set() }
+  }
+  game.shots = [shot('enemy')]
+  game.updateShots(.05)
+  assert.ok(game.spark)
+  const pickupShot = shot('ammo')
+  game.shots = [pickupShot]
+  game.updateShots(.05)
+  assert.equal(game.spark, undefined)
+  assert.equal(game.rapidUntil, 5)
+  assert.ok(game.shots.includes(pickupShot))
+})
+
 test('a Novaray volley hits at its usual range, but strafing dodges it', () => {
   function engage(strafe) {
     const target = Object.assign(wild('plasma', 94), { aggro: true, attack: 0, windup: 0, phase: 0, aim: new Vector3() })

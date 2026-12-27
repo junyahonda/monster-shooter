@@ -7,6 +7,7 @@ import type { ArenaHandle } from './art'
 import { addCatch, autoCatchChance, autoCycleSeconds, autoCycleSlot, levelDamageMultiplier, nextSlot, rarityLabel, roster, startingParty } from './roster'
 import type { Sound } from './audio'
 import type { Rarity, Species } from './roster'
+import { comboMultiplier, comboWindow, defeatScore, emptyCombo, isShinySpawn, overdriveDuration, recordDefeat, rollWildsparkBoon, shinyCatchChance, shinyCatchLevels, surpriseShotModifiers } from './surprises'
 
 const worldUp = new T.Vector3(0, 1, 0)
 const shotGeometry = new T.IcosahedronGeometry(1, 1)
@@ -58,11 +59,16 @@ function applyBurn(monster: Wild, duration: number, damagePerSecond: number) {
 const ammoLife = 1.3
 const limit = 33
 const warningMaterial = new T.MeshBasicMaterial({ color: '#ffb047', transparent: true, depthWrite: false, toneMapped: false })
+const shinyMaterial = new T.MeshBasicMaterial({ color: '#ffd66a', toneMapped: false })
+const sparkCoreMaterial = new T.MeshBasicMaterial({ color: '#c9fffa', toneMapped: false })
+const sparkRingMaterial = new T.MeshBasicMaterial({ color: '#56eddb', toneMapped: false })
+const sparkRadius = .85
 
 type Wild = ReturnType<typeof makeCreature> & {
   species: Species; hp: number; maxHp: number; tag: HTMLDivElement
   x: number; z: number; phase: number; attack: number; slow: number; root: number
   burn: number; burnDamage: number; hurt: number; aggro: boolean; apex: boolean
+  shiny: boolean; aura?: T.Mesh
   warning: T.Mesh; windup: number; aim: T.Vector3
   yaw: number; stride: number; lunge: number
 }
@@ -98,6 +104,10 @@ export class Game {
   pitch = -.05
   time = 0
   private pendingCatches: Species[] = []
+  private combo = emptyCombo
+  private rapidUntil = 0
+  private sparkAt = 0
+  private spark?: T.Group
   private lastSwitch = 0
   private nextFire = 0
   private recoil = 0
@@ -160,6 +170,13 @@ export class Game {
   get waveSize() { return this.zone.waves[this.wave - 1].members.length }
   get maxHp() { return suitIntegrity(this.level) }
   get breakSeconds() { return this.nextWave ? Math.max(0, Math.ceil(this.nextWave - this.time)) : 0 }
+  get streak() { return this.time < this.combo?.expiresAt ? this.combo.streak : 0 }
+  get scoreMultiplier() { return comboMultiplier(this.streak) }
+  get overdrive() { return this.time < this.combo?.overdriveUntil }
+  get streakProgress() {
+    if (this.overdrive) return (this.combo.overdriveUntil - this.time) / overdriveDuration
+    return this.streak ? (this.combo.expiresAt - this.time) / comboWindow : 0
+  }
 
   reset(mode: GameMode = this.mode) {
     for (const monster of this.monsters) this.removeWild(monster)
@@ -167,6 +184,8 @@ export class Game {
     this.party = startingParty()
     this.pendingCatches = []
     this.catchNotice = null
+    this.combo = emptyCombo
+    this.rapidUntil = 0
     this.cooldowns = [0, 0, 0, 0]
     this.active = this.score = this.caught = this.time = 0
     this.level = 1
@@ -186,6 +205,7 @@ export class Game {
   }
 
   private startLevel(keepInputs = false) {
+    this.clearSpark()
     for (const shot of this.shots) this.removeShot(shot)
     for (const burst of this.bursts) { burst.mesh.removeFromParent(); burst.mesh.material.dispose() }
     for (const { node } of this.damageNumbers) node.remove()
@@ -235,8 +255,9 @@ export class Game {
   fire() {
     if (!this.playing || this.time < this.nextFire) return
     const species = this.species, def = roster[species], profile = ammo[species]
-    const multiplier = levelDamageMultiplier(this.party[this.active]?.level ?? 1)
-    this.nextFire = this.time + def.rate * fireInterval(this.level)
+    const modifiers = surpriseShotModifiers(this.overdrive, this.time < this.rapidUntil)
+    const multiplier = levelDamageMultiplier(this.party[this.active]?.level ?? 1) * modifiers.damage
+    this.nextFire = this.time + def.rate * fireInterval(this.level) * modifiers.interval
     this.recoil = profile.kick
     this.flashTime = .095
     this.flash.material.color.set(def.color)
@@ -254,6 +275,7 @@ export class Game {
     for (const m of this.monsters) {
       depth = targetDepth(ray, this.monsterCenter(m, this.vec), depth, ammoHitRadiusSquared * m.group.scale.x ** 2)
     }
+    if (this.spark) depth = targetDepth(ray, this.spark.position, depth, sparkRadius ** 2)
     for (const spread of profile.spread) {
       const velocity = direction.clone().applyAxisAngle(worldUp, spread).multiplyScalar(depth)
         .add(this.camera.position).sub(muzzle).normalize().multiplyScalar(profile.speed)
@@ -310,15 +332,15 @@ export class Game {
     this.catchNotice = { text: `${text} · ${rarityLabel[rarity]}`, rarity, tone, slot, until: this.time + (tone === 'success' ? 4 : 2.3) }
   }
 
-  private linkCatch(species: Species, replacement?: number) {
-    const result = addCatch(this.party, species, replacement)
+  private linkCatch(species: Species, replacement?: number, shiny = false) {
+    const result = addCatch(this.party, species, replacement, shinyCatchLevels(shiny))
     if (!result) return false
     if (!result.leveledUp) this.cooldowns[result.slot] = 0
     if (result.slot === this.active) this.tintGun()
-    const name = roster[species].name
+    const name = (shiny ? '★ Shiny ' : '') + roster[species].name
     this.showCatchNotice(species, result.leveledUp ? `${name} leveled up to Lv.${result.level}!` : result.replaced
-      ? `${name} Lv.1 replaced ${roster[result.replaced.species].name} in slot ${result.slot + 1}`
-      : `Caught ${name} Lv.1! Linked to slot ${result.slot + 1}`, 'success', result.slot)
+      ? `${name} Lv.${result.level} replaced ${roster[result.replaced.species].name} in slot ${result.slot + 1}`
+      : `Caught ${name} Lv.${result.level}! Linked to slot ${result.slot + 1}`, 'success', result.slot)
     return true
   }
 
@@ -335,6 +357,8 @@ export class Game {
   }
 
   private spawnWave() {
+    this.clearSpark()
+    this.sparkAt = this.time + 2.5
     const { members, apex } = this.zone.waves[this.wave - 1]
     const player = this.camera.position
     const centerX = T.MathUtils.clamp(player.x - Math.sin(this.yaw) * 11, -limit + 9, limit - 9)
@@ -355,8 +379,82 @@ export class Game {
     this.nextWindup = this.time + 1.6
   }
 
+  private clearSpark() {
+    this.spark?.removeFromParent()
+    this.spark = undefined
+    this.sparkAt = 0
+  }
+
+  private updateSpark() {
+    const player = this.camera.position
+    if (this.sparkAt && this.time >= this.sparkAt) {
+      this.sparkAt = 0
+      const group = new T.Group()
+      const core = new T.Mesh(shardGeometry, sparkCoreMaterial)
+      core.scale.setScalar(.47)
+      const ring = new T.Mesh(ringGeometry, sparkRingMaterial)
+      ring.scale.setScalar(.75)
+      group.add(core, ring)
+      const x = T.MathUtils.clamp(player.x - Math.sin(this.yaw) * 7, -limit, limit)
+      const z = T.MathUtils.clamp(player.z - Math.cos(this.yaw) * 7, -limit, limit)
+      group.position.set(x, 0, z)
+      if (Math.hypot(x - player.x, z - player.z) < 4) {
+        group.position.set(player.x * .8, 0, player.z * .8)
+      }
+      this.scene.add(group)
+      this.spark = group
+      this.message('Wildspark Orb · shoot or walk into it')
+    }
+    if (!this.spark) return
+    const { x, z } = this.spark.position
+    this.spark.position.y = height(x, z) + 1.5 + Math.sin(this.time * 3.5) * .2
+    this.spark.rotation.set(.65, this.time * 2.5, this.time)
+    if (this.vec.copy(player).addScaledVector(worldUp, -.64).distanceToSquared(this.spark.position) < 1.2 ** 2) this.popSpark()
+  }
+
+  private popSpark() {
+    if (!this.spark) return
+    const position = this.spark.position.clone()
+    this.clearSpark()
+    this.sound('pickup')
+    this.burst(position, '#72ffdf', 2.4, .48)
+    const boon = rollWildsparkBoon(Math.random())
+    switch (boon.kind) {
+      case 'repair': {
+        const restored = this.repair(boon.amount)
+        this.message(`Wildspark Repair · ${restored ? `+${Math.ceil(restored)} integrity` : 'suit at full integrity'}`)
+        break
+      }
+      case 'surge':
+        this.cooldowns[this.active] = boon.cooldown
+        this.message('Wildspark Surge · active ability ready')
+        break
+      case 'rapid':
+        this.rapidUntil = this.time + boon.duration
+        this.message(`Wildspark Rapid Fire · ${boon.duration}s`)
+        break
+      case 'shockwave':
+        this.burst(position.clone().setY(height(position.x, position.z) + .21), '#72ffdf', boon.radius, .65, true)
+        for (const m of [...this.monsters]) {
+          if (Math.hypot(m.x - position.x, m.z - position.z) > boon.radius) continue
+          displace(m, position.x, position.z, boon.push)
+          this.damage(m, boon.damage)
+        }
+        this.message('Wildspark Shockwave · nearby monsters blasted back')
+        break
+    }
+  }
+
   private spawn(species: Species, x: number, z: number, index: number, apex: boolean) {
     const visual = makeCreature(species)
+    const shiny = !apex && isShinySpawn(apex, Math.random())
+    let aura: T.Mesh | undefined
+    if (shiny) {
+      aura = new T.Mesh(ringGeometry, shinyMaterial)
+      aura.position.y = 1
+      aura.scale.setScalar(1.46)
+      visual.group.add(aura)
+    }
     if (apex) visual.group.scale.setScalar(1.5)
     visual.group.position.set(x, height(x, z), z)
     this.scene.add(visual.group)
@@ -366,14 +464,14 @@ export class Game {
     this.scene.add(warning)
     const tag = document.createElement('div')
     const def = roster[species]
-    tag.className = apex ? 'wild-tag apex' : 'wild-tag'
+    tag.className = apex ? 'wild-tag apex' : shiny ? 'wild-tag shiny' : 'wild-tag'
     tag.style.setProperty('--element', def.color)
-    tag.innerHTML = `<div><b>${def.glyph}</b> ${apex ? 'Apex ' : ''}${def.name} <em class="rarity" data-rarity="${def.rarity}">${rarityLabel[def.rarity]}</em></div><i></i><span></span><small></small>`
+    tag.innerHTML = `<div><b>${def.glyph}</b> ${apex ? 'Apex ' : ''}${def.name} <em class="rarity" data-rarity="${def.rarity}">${rarityLabel[def.rarity]}</em>${shiny ? ' <strong>★ Shiny</strong>' : ''}</div><i></i><span></span><small></small>`
     this.tags.append(tag)
     const maxHp = wildMaxHp(def.rarity, this.level, apex)
     const phase = index * 2.3
     const yaw = Math.atan2(this.camera.position.x - x, this.camera.position.z - z)
-    this.monsters.push({ ...visual, tag, warning, x, z, species, apex, phase, maxHp, hp: maxHp,
+    this.monsters.push({ ...visual, tag, warning, x, z, species, apex, shiny, aura, phase, maxHp, hp: maxHp,
       attack: 1.5 + index * .55, windup: 0, aim: new T.Vector3(), slow: 0, root: 0, burn: 0, burnDamage: 0, hurt: 0, aggro: false, yaw, stride: phase, lunge: 0 })
   }
 
@@ -387,14 +485,18 @@ export class Game {
   private finishWild(m: Wild) {
     this.removeWild(m)
     this.monsters = this.monsters.filter(other => m !== other)
-    const captured = Math.random() < autoCatchChance(m.species)
+    const captured = Math.random() < shinyCatchChance(autoCatchChance(m.species), m.shiny)
     const def = roster[m.species]
-    this.score += captured ? 150 : 100
+    const { combo, triggered } = recordDefeat(this.combo ?? emptyCombo, this.time)
+    this.combo = combo
+    this.score += defeatScore(captured, m.shiny, combo.streak)
+    if (triggered) this.sound('overdrive')
     this.burst(m.group.position.clone().add(new T.Vector3(0, .65, 0)), def.color, captured ? 2.2 : 1.5, captured ? .52 : .4)
     if (captured) {
       this.caught++
       this.sound('caught')
-      if (!this.linkCatch(m.species)) {
+      if (!this.linkCatch(m.species, undefined, m.shiny) &&
+          !(m.shiny && this.linkCatch(m.species, nextSlot(this.party, this.active, 1), true))) {
         this.pendingCatches.push(m.species)
         this.keys.clear()
         this.firing = false
@@ -558,6 +660,7 @@ export class Game {
       const windup = m.windup > 0 ? Math.min(1, m.windup * 1.4) : 0
       const forwardLean = (m.aggro && !m.root ? .09 : .02) + m.lunge * .26 - windup * .18 - m.hurt * .8
       m.group.rotation.set(forwardLean, m.yaw, Math.sin(m.stride) * .045 + m.hurt * 1.4)
+      m.aura?.rotation.set(Math.PI / 2 + Math.sin(visualTime * 2.8) * .38, visualTime * 1.8 + m.phase, 0)
 
       // Squash & stretch on hop + hurt pop
       const stretch = 1 + (hopWave - .45) * (m.root > 0 ? .02 : .13) + m.lunge * .12 - m.hurt * .65
@@ -704,14 +807,25 @@ export class Game {
           this.hurt(shot.damage)
         }
       } else {
-        const contacts = this.monsters.flatMap(m => {
+        const contacts: { m: Wild | null; point: T.Vector3 }[] = this.monsters.flatMap(m => {
           if (shot.hit.has(m)) return []
           const center = this.monsterCenter(m, this.vec)
           const point = segment.closestPointToPoint(center, true, new T.Vector3())
           const radiusSquared = ammoHitRadiusSquared * m.group.scale.x ** 2
           return point.distanceToSquared(center) < radiusSquared ? [{ m, point }] : []
-        }).sort((a, b) => a.point.distanceToSquared(old) - b.point.distanceToSquared(old))
+        })
+        if (this.spark) {
+          const point = segment.closestPointToPoint(this.spark.position, true, new T.Vector3())
+          if (point.distanceToSquared(this.spark.position) < sparkRadius ** 2) contacts.push({ m: null, point })
+        }
+        contacts.sort((a, b) => a.point.distanceToSquared(old) - b.point.distanceToSquared(old))
         for (const { m, point } of contacts) {
+          if (!m) {
+            this.popSpark()
+            if (!shot.species || !isPiercing(shot.species)) { shot.life = 0; break }
+            continue
+          }
+          if (m.hp <= 0) continue
           if (!shot.species) continue
           shot.hit.add(m)
           this.burst(point, roster[shot.species].color, .62, .24)
@@ -829,7 +943,6 @@ export class Game {
       }
       this.cooldowns = this.cooldowns.map(timer => Math.max(0, timer - dt))
       this.move(dt)
-      if (this.firing) this.fire()
       if (this.nextWave && this.time >= this.nextWave) {
         this.nextWave = this.inWave = 0
         this.wave++
@@ -837,6 +950,8 @@ export class Game {
         const apex = this.zone.waves[this.wave - 1].apex
         this.message(apex ? `Final wave · Apex ${roster[apex].name}` : `Wave ${this.wave} · wild monsters incoming`)
       }
+      this.updateSpark()
+      if (this.firing) this.fire()
       this.updateShots(dt)
       this.recoil *= Math.exp(-dt * 15)
       this.switchAnim = Math.max(0, this.switchAnim - dt * 5.2)

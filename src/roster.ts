@@ -32,19 +32,20 @@ export function levelDamageMultiplier(level: number) {
   return 1 + (level - 1) * .2
 }
 
-export function addCatch(party: Party, species: Species, replacement?: number) {
+export function addCatch(party: Party, species: Species, replacement?: number, levels = 1) {
   const duplicate = party.findIndex(member => member?.species === species)
   if (duplicate >= 0) {
     const member = party[duplicate]!
-    return { slot: duplicate, leveledUp: true, level: ++member.level, replaced: null }
+    member.level += levels
+    return { slot: duplicate, leveledUp: true, level: member.level, replaced: null }
   }
   if (replacement !== undefined && (!Number.isInteger(replacement) || !party[replacement])) return null
   const empty = party.indexOf(null)
   const slot = empty < 0 ? replacement : empty
   if (slot === undefined) return null
   const replaced = party[slot]
-  party[slot] = { species, level: 1 }
-  return { slot, leveledUp: false, level: 1, replaced }
+  party[slot] = { species, level: levels }
+  return { slot, leveledUp: false, level: levels, replaced }
 }
 
 export function nextSlot(party: Party, current: number, direction: -1 | 1) {

@@ -481,6 +481,40 @@ test('both modes wait eight seconds after the last monster before spawning the n
   }
 })
 
+test('a wave-ending Overdrive and combo keep their remaining time until the next wave spawns', t => {
+  t.mock.method(Math, 'random', () => .99)
+  const monsters = levels[3].waves[0].members.map(species => wild(species, 20))
+  const game = gameWith(...monsters)
+  game.level = 4
+  stubBreatherFrame(t, game)
+  assert.equal(game.overdrive, false)
+  assert.equal(game.streak, 0)
+
+  for (const monster of monsters) game.damage(monster, 20)
+  assert.equal(game.breakSeconds, 8)
+  assert.equal(game.overdrive, true)
+  assert.equal(game.streak, 5)
+  assert.equal(game.scoreMultiplier, 2)
+
+  for (let now = 1031.25; now < 9000; now += 31.25) game.frame(now)
+  assert.equal(game.spawnWave.mock.callCount(), 0)
+  assert.equal(game.streakProgress, 1)
+  game.frame(9000)
+  assert.equal(game.breakSeconds, 0)
+  assert.equal(game.spawnWave.mock.callCount(), 1)
+  assert.equal(game.overdrive, true)
+  assert.equal(game.streak, 5)
+  assert.equal(game.scoreMultiplier, 2)
+  assert.equal(game.streakProgress, 1)
+
+  for (let now = 9031.25; now <= 14_500; now += 31.25) game.frame(now)
+  assert.equal(game.streak, 0)
+  assert.equal(game.overdrive, true)
+  for (let now = 14_531.25; now <= 15_000; now += 31.25) game.frame(now)
+  assert.equal(game.overdrive, false)
+  assert.equal(game.streakProgress, 0)
+})
+
 test('clearing a zone immediately settles and advances with the same collection and score', t => {
   t.mock.method(Math, 'random', () => 0)
   const target = wild('volt', 20)

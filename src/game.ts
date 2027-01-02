@@ -1217,6 +1217,15 @@ export class Game {
     const dt = Math.min(.05, (now - (this.last || now)) / 1000)
     this.last = now
     if (this.playing) {
+      const pausedComboTime = Math.min(dt, this.nextWave - this.time)
+      if (pausedComboTime > 0 && (this.streak || this.overdrive)) {
+        const { streak, expiresAt, overdriveUntil } = this.combo
+        this.combo = {
+          streak,
+          expiresAt: expiresAt > this.time ? expiresAt + pausedComboTime : expiresAt,
+          overdriveUntil: overdriveUntil > this.time ? overdriveUntil + pausedComboTime : overdriveUntil,
+        }
+      }
       this.time += dt
       const next = autoCycleSlot(this.party, this.active, this.time - this.lastSwitch)
       if (next !== this.active) {

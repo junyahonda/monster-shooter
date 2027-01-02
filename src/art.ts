@@ -953,11 +953,15 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
   tail.position.set(0, .72, -.44)
   body.add(tail)
   if (species === 'sand') {
-    for (let i = 0; i < 5; i++) {
-      shape(tail, round, i % 2 ? base : dark, 0, .10 + i * i * .062, -.18 - i * .16,
-        .24 - .022 * i, .20 - .012 * i, .29 - .020 * i).rotation.x = -.22 - .23 * i
+    const segments = [
+      [.11, -.14, -1.22], [.19, -.33, -1.06], [.31, -.51, -.86],
+      [.47, -.65, -.57], [.65, -.72, -.20],
+    ]
+    for (const [i, [y, z, tilt]] of segments.entries()) {
+      shape(tail, round, i % 2 ? base : dark, 0, y, z,
+        .24 - .022 * i, .23 - .015 * i, .20 - .018 * i).rotation.x = tilt
     }
-    shape(tail, cone, glowPaint('#ffbd52', .85), 0, 1.18, -.69, .128, .36, .128).rotation.x = 1.0
+    shape(tail, cone, glowPaint('#ffbd52', .85), 0, .80, -.66, .128, .42, .128).rotation.x = .47
   } else {
     shape(tail, species === 'pyro' ? round : crystal, base, 0, .25, -.34, .3, .37, .53).rotation.x = -.35
   }

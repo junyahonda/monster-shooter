@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createServer } from 'vite'
-import { addCatch, startingParty } from '../src/roster.ts'
+import { captureMonster, startingCollection, strongestParty } from '../src/roster.ts'
 
 let server, Game, getEndlessZone, levels, loadProgress, recordProgress
 before(async () => {
@@ -14,12 +14,19 @@ before(async () => {
 after(async () => server?.close())
 
 function gameWith(...monsters) {
+  const collection = startingCollection()
   const game = Object.assign(Object.create(Game.prototype), {
-    party: startingParty(), active: 0, running: true, pendingCatches: [], monsters, shots: [],
+    collection, party: strongestParty(collection), gunType: 'pulse', active: 0, running: true, monsters, shots: [],
     time: 0, level: 1, levelComplete: false, result: null, wave: 1, inWave: 0, score: 0, caught: 0, hp: 100, firing: false,
-    cooldowns: [0, 0, 0, 0], keys: new Set(), sound() {}, burst() {}, message() {}, tintGun() {}, removeWild() {},
+    cooldowns: [0, 0, 0, 0, 0], keys: new Set(), sound() {}, burst() {}, message() {}, tintGun() {}, removeWild() {},
   })
   return game
+}
+
+function addSpecies(game, species, levels = 1) {
+  const result = captureMonster(game.collection, species, levels)
+  game.party = result.party
+  return result
 }
 
 function wild(species, hp) { return { species, hp, x: 0, z: 0, group: new Group() } }
@@ -51,17 +58,19 @@ test('a fifth defeat boosts score and arms Overdrive for the next shot', t => {
   assert.equal(game.overdrive, false)
 })
 
-test('a shiny can be caught at higher odds and auto-links even with a full party', t => {
+test('a shiny can be caught at higher odds and joins the strongest 5 without dropping any monster', t => {
   t.mock.method(Math, 'random', () => .4)
   const target = Object.assign(wild('plasma', 20), { shiny: true })
   const game = gameWith(target)
-  addCatch(game.party, 'leaf')
-  addCatch(game.party, 'cryo')
+  addSpecies(game, 'leaf')
+  addSpecies(game, 'cryo')
+  addSpecies(game, 'volt')
   game.damage(target, 20)
   assert.equal(game.caught, 1)
   assert.equal(game.score, 300)
-  assert.equal(game.pendingCatch, null)
-  assert.deepEqual(game.party[1], { species: 'plasma', level: 2 })
+  assert.equal(game.collection.length, 6)
+  assert.equal(game.reserveCount, 1)
+  assert.deepEqual(game.party[0], { species: 'plasma', level: 2 })
   assert.match(game.catchNotice.text, /★ Shiny Novaray Lv\.2/)
 })
 
@@ -171,7 +180,6 @@ test('only a defeat rolls once for capture, and a duplicate levels the linked mo
   game.damage(target, 10)
   assert.equal(roll.mock.callCount(), 1)
   assert.equal(game.party[0].level, 2)
-  assert.equal(game.pendingCatch, null)
   assert.equal(game.caught, 1)
   assert.match(game.catchNotice.text, /leveled up to Lv\.2/)
   assert.equal(game.inWave, 1)
@@ -189,24 +197,23 @@ test('a failed roll still clears the monster and awards defeat points', t => {
   assert.match(game.catchNotice.text, /escaped capture/)
 })
 
-test('a new catch with a full party waits for a valid replacement or release', t => {
+test('catching beyond 5 species never pauses or releases, auto-equipping the strongest 5 and keeping reserves', t => {
   t.mock.method(Math, 'random', () => .1)
-  const first = wild('plasma', 20), second = wild('solar', 20)
-  const game = gameWith(first, second)
-  addCatch(game.party, 'leaf')
-  addCatch(game.party, 'cryo')
+  const first = wild('plasma', 20), second = wild('solar', 20), third = wild('gale', 20)
+  const game = gameWith(first, second, third)
+  addSpecies(game, 'leaf')
+  addSpecies(game, 'cryo')
+  addSpecies(game, 'volt')
   game.damage(first, 20)
   game.damage(second, 20)
-  assert.equal(game.playing, false)
-  assert.equal(game.pendingCatch, 'plasma')
-  assert.equal(game.resolveCatch(9), undefined)
-  assert.equal(game.pendingCatch, 'plasma')
-  assert.equal(game.resolveCatch(3), true)
-  assert.deepEqual(game.party[3], { species: 'plasma', level: 1 })
-  assert.equal(game.pendingCatch, 'solar')
-  assert.equal(game.resolveCatch(), true)
+  game.damage(third, 20)
   assert.equal(game.playing, true)
-  assert.equal(game.party.some(member => member.species === 'solar'), false)
+  assert.equal(game.collection.length, 8)
+  assert.equal(game.reserveCount, 3)
+  assert.equal(game.party[0].species, 'solar')
+  assert.equal(game.party[1].species, 'plasma')
+  assert.ok(game.collection.some(member => member.species === 'aqua'))
+  assert.ok(game.collection.some(member => member.species === 'gale'))
 })
 
 test('the firing slot level scales both launched ammo and ability damage', t => {
@@ -219,7 +226,7 @@ test('the firing slot level scales both launched ammo and ability damage', t => 
   game.yaw = game.pitch = game.nextFire = 0
   const projectile = t.mock.method(game, 'projectile', () => {})
   const damage = t.mock.method(game, 'damage', () => {})
-  addCatch(game.party, 'pyro')
+  addSpecies(game, 'pyro')
   game.fire()
   game.ability()
   assert.equal(projectile.mock.calls[0].arguments[7], 13 * 1.2)
@@ -227,50 +234,45 @@ test('the firing slot level scales both launched ammo and ability damage', t => 
   assert.equal(target.burnDamage, 5.5 * 1.2)
 })
 
-test('clearing a zone waits for its final catch before advancing with the same crew and score', t => {
+test('clearing a zone immediately settles and advances with the same collection and score', t => {
   t.mock.method(Math, 'random', () => 0)
   const target = wild('volt', 20)
   const game = gameWith(target)
   game.wave = levels[0].waves.length
   game.hp = 64
-  addCatch(game.party, 'leaf')
-  addCatch(game.party, 'cryo')
+  addSpecies(game, 'leaf')
+  addSpecies(game, 'cryo')
   game.camera = new PerspectiveCamera()
   game.arena = { setPalette: t.mock.fn() }
   game.spawnWave = t.mock.fn()
   game.bursts = game.damageNumbers = []
   game.shots.push({ kind: 'enemy', life: 1, mesh: new Group() })
   game.damage(target, 20)
-  assert.equal(game.pendingCatch, 'volt')
-  assert.equal(game.advanceLevel(), false)
-  assert.equal(game.shots[0].life, 0)
-  assert.equal(game.resolveCatch(3), true)
   assert.equal(game.levelComplete, true)
   assert.equal(game.playing, false)
+  assert.equal(game.shots[0].life, 0)
   assert.equal(game.advanceLevel(), true)
   assert.deepEqual([game.level, game.wave, game.score, game.caught, game.hp, game.maxHp], [2, 1, 150, 1, 99, 108])
-  assert.deepEqual(game.party[3], { species: 'volt', level: 1 })
+  assert.ok(game.party.some(member => member?.species === 'volt'))
   assert.equal(game.shots.length, 0)
   assert.equal(game.arena.setPalette.mock.calls[0].arguments[0].sky, levels[1].palette.sky)
   assert.equal(game.spawnWave.mock.callCount(), 1)
   assert.equal(game.advanceLevel(), false)
 })
 
-test('only finishing the last zone wins, after a pending boss catch is resolved', t => {
+test('only finishing the last zone wins after defeating the final Apex boss', t => {
   t.mock.method(Math, 'random', () => 0)
   const apex = Object.assign(wild('solar', 20), { apex: true })
   const game = gameWith(apex)
   game.level = levels.length
   game.wave = levels.at(-1).waves.length
-  addCatch(game.party, 'leaf')
-  addCatch(game.party, 'cryo')
+  addSpecies(game, 'leaf')
+  addSpecies(game, 'cryo')
   game.feedback = t.mock.fn()
   game.damage(apex, 20)
-  assert.equal(game.result, null)
-  assert.equal(game.pendingCatch, 'solar')
-  assert.equal(game.resolveCatch(), true)
   assert.equal(game.result, 'won')
   assert.equal(game.running, false)
+  assert.equal(game.collection.some(member => member.species === 'solar'), true)
   assert.equal(game.advanceLevel(), false)
 })
 
@@ -286,14 +288,14 @@ test('endless continues past the last expedition zone and keeps the crew, score,
   game.score = 1200
   game.keys.add('KeyW')
   game.firing = true
-  addCatch(game.party, 'umbra')
+  addSpecies(game, 'umbra')
   game.settleEncounter()
   assert.equal(game.result, null)
   assert.equal(game.advanceLevel(), true)
   assert.equal(game.level, levels.length + 1)
   assert.deepEqual(game.zone, getEndlessZone(game.level))
   assert.deepEqual(game.arena.setPalette.mock.calls[0].arguments[0], levels[0].palette)
-  assert.equal(game.party[2].species, 'umbra')
+  assert.equal(game.party[0].species, 'umbra')
   assert.equal(game.score, 1200)
   assert.ok(game.firing && game.keys.has('KeyW'))
 })
@@ -364,24 +366,25 @@ test('a legacy tab overwriting expedition progress cannot erase migrated or new 
 })
 
 test('the new abilities damage nearby targets and apply their distinct effects', t => {
-  for (const species of ['terra', 'gale', 'umbra', 'aether']) {
+  for (const species of ['terra', 'gale', 'umbra', 'aether', 'venom', 'steel', 'magma', 'storm', 'void']) {
     const nearby = Object.assign(wild('volt', 100), { x: 4, root: 0, burn: 0, slow: 0 })
     const far = Object.assign(wild('volt', 100), { x: 30, root: 0, burn: 0, slow: 0 })
     const game = gameWith(nearby, far)
     game.camera = new PerspectiveCamera()
     game.hp = 70
     game.damage = t.mock.fn()
-    addCatch(game.party, species)
-    game.slot(2)
+    const added = addSpecies(game, species)
+    game.slot(added.slot)
     game.ability()
     game.ability()
     assert.equal(game.damage.mock.callCount(), 1)
     assert.equal(game.damage.mock.calls[0].arguments[0], nearby)
     assert.ok(game.damage.mock.calls[0].arguments[1] > 0)
-    if (species === 'terra' || species === 'aether') assert.ok(nearby.root > 0)
-    if (species === 'gale') assert.ok(nearby.x > 8)
+    if (species === 'terra' || species === 'aether' || species === 'storm') assert.ok(nearby.root > 0)
+    if (species === 'gale' || species === 'steel') assert.ok(nearby.x > 6)
     if (species === 'umbra') assert.ok(nearby.x < 4 && game.hp > 70)
-    if (species === 'aether') assert.ok(nearby.burn > 0)
+    if (species === 'aether' || species === 'venom' || species === 'magma') assert.ok(nearby.burn > 0)
+    if (species === 'void') assert.ok(nearby.x < 4 && nearby.slow > 0)
   }
 })
 
@@ -415,8 +418,8 @@ test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Fl
   game.camera = new PerspectiveCamera()
   game.vec = new Vector3()
   game.damage = () => {}
-  addCatch(game.party, 'solar')
-  game.slot(2)
+  const solar = addSpecies(game, 'solar')
+  game.slot(solar.slot)
   game.ability()
   assert.deepEqual([target.burn, target.burnDamage], [4, 9])
 
@@ -428,11 +431,47 @@ test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Fl
   assert.equal(game.shots.length, 0)
   assert.deepEqual([target.burn, target.burnDamage], [4, 9])
 
-  game.slot(0)
+  const pyroSlot = game.party.findIndex(member => member?.species === 'pyro')
+  game.slot(pyroSlot)
   game.ability()
   assert.deepEqual([target.burn, target.burnDamage], [4, 9])
   target.burn = 0
-  game.cooldowns[0] = 0
+  game.cooldowns[pyroSlot] = 0
   game.ability()
   assert.deepEqual([target.burn, target.burnDamage], [3, 5.5])
+})
+
+test('switching gun types changes projectile fan, piercing, and launcher splash behavior', t => {
+  const target = Object.assign(wild('volt', 100), { slow: 0 })
+  const nearby = Object.assign(wild('volt', 100), { x: 2.5, slow: 0 })
+  const game = gameWith(target, nearby)
+  game.camera = new PerspectiveCamera()
+  game.vec = new Vector3()
+  game.gun = { muzzle: new Group(), setType: t.mock.fn() }
+  game.flash = { material: { color: { set() {} } } }
+  game.yaw = game.pitch = game.nextFire = 0
+  const projectile = t.mock.method(game, 'projectile', () => {})
+
+  game.setGun('scatter')
+  game.fire()
+  assert.equal(projectile.mock.callCount(), 3)
+  assert.equal(game.gun.setType.mock.calls[0].arguments[0], 'scatter')
+
+  projectile.mock.resetCalls()
+  game.time = 10
+  game.setGun('rail')
+  game.fire()
+  assert.equal(projectile.mock.callCount(), 1)
+  assert.equal(projectile.mock.calls[0].arguments[9], true)
+
+  game.damage = t.mock.fn()
+  const mesh = new Group()
+  mesh.position.set(-1, 1.02, 0)
+  game.shots.push({
+    mesh, kind: 'ammo', species: 'pyro', velocity: new Vector3(36, 0, 0),
+    levelMultiplier: 1, damage: 26, hit: new Set(), life: 1, splashRadius: 5.5, splashFactor: .55,
+  })
+  game.updateShots(.1)
+  assert.equal(game.damage.mock.callCount(), 2)
+  assert.equal(game.damage.mock.calls[1].arguments[0], nearby)
 })

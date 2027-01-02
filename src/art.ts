@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { ArenaPalette, ArenaTheme } from './encounters'
+import type { GunType } from './guns'
 import { roster } from './roster'
 import type { Species } from './roster'
 
@@ -569,9 +570,9 @@ export type CreatureRig = {
   statusMat: T.MeshBasicMaterial
 }
 
-export function makeCreature(species: Species): CreatureRig {
+export function makeCreature(species: Species, apex = false): CreatureRig {
   const group = new T.Group()
-  const palette = {
+  const palette: Record<Species, [string, string, string]> = {
     pyro: ['#eb6d3f', '#ffe0a0', '#a84448'],
     aqua: ['#47a9dd', '#a4f1ef', '#337888'],
     volt: ['#ecc442', '#fff3a0', '#af7653'],
@@ -583,6 +584,11 @@ export function makeCreature(species: Species): CreatureRig {
     gale: ['#42af91', '#d7ffdb', '#257384'],
     umbra: ['#564183', '#e3a9ff', '#27203c'],
     aether: ['#4f99cb', '#d4ffff', '#3d537f'],
+    venom: ['#56b94c', '#c8ff8c', '#365b3a'],
+    steel: ['#8fa5b5', '#ddeaf2', '#475968'],
+    magma: ['#b83a2c', '#ff9b54', '#4d2329'],
+    storm: ['#4981c4', '#c5ecff', '#274373'],
+    void: ['#5b2e8c', '#e5a8ff', '#22143a'],
   }
   const [base, light, dark] = palette[species]
 
@@ -603,7 +609,7 @@ export function makeCreature(species: Species): CreatureRig {
   group.add(body)
 
   // Torso & belly
-  shape(body, species === 'cryo' || species === 'terra' ? round : sphere, base, 0, .7, -.13, .57, .62, .52)
+  shape(body, species === 'cryo' || species === 'terra' || species === 'magma' || species === 'steel' ? round : sphere, base, 0, .7, -.13, .57, .62, .52)
   shape(body, sphere, light, 0, .63, .27, .38, .40, .27)
 
   // Articulated feet
@@ -676,6 +682,26 @@ export function makeCreature(species: Species): CreatureRig {
         shape(body, crystal, i === 1 ? '#c4b0ff' : light, (.74 + i * .16) * sign, 1.25 - i * .27, -.38,
           .13, .78 - i * .09, .19).rotation.z = (-.55 - i * .57) * sign
       }
+    } else if (species === 'venom') {
+      shape(body, sphere, glowPaint(light, .7), .58 * sign, .96, -.12, .22, .22, .22)
+      shape(head, sphere, glowPaint(light, .6), .36 * sign, .46, .08, .12, .10, .12)
+    } else if (species === 'steel') {
+      shape(head, cone, light, .36 * sign, .44, -.04, .16, .58, .18).rotation.z = -.38 * sign
+      shape(body, box, dark, .62 * sign, .96, -.08, .32, .28, .42).rotation.z = -.25 * sign
+    } else if (species === 'magma') {
+      shape(head, cone, dark, .38 * sign, .42, -.12, .22, .58, .22).rotation.z = -.42 * sign
+      shape(body, rock, dark, .62 * sign, .95, -.14, .34, .42, .38).rotation.z = -.35 * sign
+      shape(body, crystal, glowPaint('#ff8340', .85), .42 * sign, 1.05, -.35, .16, .46, .18).rotation.z = -.28 * sign
+    } else if (species === 'storm') {
+      shape(body, round, light, .64 * sign, .95, -.16, .28, .22, .26)
+      for (let i = 0; i < 2; i++) {
+        shape(body, crystal, glowPaint('#9be4ff', .75), (.78 + i * .16) * sign, 1.12 - i * .22, -.34, .15, .64 - i * .1, .16).rotation.z = (-.82 - i * .35) * sign
+      }
+    } else if (species === 'void') {
+      shape(head, crystal, dark, .46 * sign, .46, -.10, .18, .72, .20).rotation.z = -.56 * sign
+      for (let i = 0; i < 2; i++) {
+        shape(body, crystal, i === 0 ? dark : glowPaint(light, .8), (.76 + i * .18) * sign, 1.05 - i * .26, -.32, .14, .74, .18).rotation.z = (-.68 - i * .42) * sign
+      }
     } else {
       shape(head, round, dark, .38 * sign, .48, -.12, .26, .45, .16).rotation.z = -.58 * sign
     }
@@ -728,6 +754,32 @@ export function makeCreature(species: Species): CreatureRig {
     shape(accent, species === 'umbra' ? sphere : crystal, glowPaint(light, .8), 0, .63, .04, .14,
       species === 'umbra' ? .14 : .33, .14)
   }
+  if (species === 'venom') {
+    shape(accent, sphere, dark, 0, .42, -.02, .68, .24, .64)
+    shape(accent, sphere, glowPaint(light, .75), 0, .55, .12, .15, .10, .15)
+  }
+  if (species === 'steel') {
+    shape(accent, box, glowPaint('#b7e4ff', .65), 0, .38, .24, .36, .12, .24)
+  }
+  if (species === 'magma') {
+    shape(accent, crystal, glowPaint('#ff9447', .9), 0, .54, -.08, .24, .54, .24)
+  }
+  if (species === 'storm') {
+    shape(accent, crystal, glowPaint('#9be4ff', .85), 0, .58, .02, .18, .52, .18)
+  }
+  if (species === 'void') {
+    const voidRing = shape(accent, new T.TorusGeometry(.44, .06, 6, 18), glowPaint(light, .85), 0, .62, -.06, 1, 1, 1)
+    voidRing.rotation.x = .55
+    shape(accent, sphere, glowPaint('#ffffff', .95), 0, .62, -.06, .14, .14, .14)
+  }
+  if (apex) {
+    const crown = shape(accent, new T.TorusGeometry(.56, .065, 6, 20), glowPaint('#ffd878', .9), 0, .78, -.04, 1, 1, 1)
+    crown.rotation.x = Math.PI / 2
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2
+      shape(accent, crystal, glowPaint('#ffe89a', .9), Math.cos(a) * .56, .92, Math.sin(a) * .56 - .04, .10, .24, .10)
+    }
+  }
 
   // Articulated tail
   const tail = new T.Group()
@@ -752,18 +804,14 @@ export function makeGun() {
   const group = new T.Group()
   const core = new T.MeshStandardMaterial({ color: roster.pyro.color, emissive: roster.pyro.color, emissiveIntensity: .75, roughness: .33, flatShading: true })
   const white = '#e9e3bb', navy = '#263e52', amber = '#c8883f'
-  const tube = (color: T.ColorRepresentation | T.Material, x: number, y: number, z: number, width: number, length: number) => {
-    const mesh = shape(group, prism, color, x, y, z, width, length, width)
+  const tube = (parent: T.Object3D, color: T.ColorRepresentation | T.Material, x: number, y: number, z: number, width: number, length: number) => {
+    const mesh = shape(parent, prism, color, x, y, z, width, length, width)
     mesh.rotation.x = Math.PI / 2
     return mesh
   }
+  // Shared receiver & monster link chamber
   shape(group, box, navy, 0, -.17, .20, .25, .44, .42).rotation.x = -.25
   shape(group, box, white, 0, -.08, .08, .39, .29, .53)
-  tube(navy, 0, .01, -.22, .185, .58)
-  tube(white, 0, .01, -.41, .215, .245)
-  tube(amber, 0, .01, -.55, .182, .10)
-  tube(navy, 0, .01, -.613, .142, .095)
-  tube(core, 0, .01, -.664, .083, .017)
   shape(group, round, navy, 0, .145, .12, .237, .155, .23)
   shape(group, round, core, 0, .285, .13, .158, .143, .17)
   for (const s of [-1, 1]) {
@@ -772,11 +820,92 @@ export function makeGun() {
     shape(group, box, core, s * .225, .011, .055, .021, .036, .237)
     shape(group, box, white, s * .238, -.235, .3, .12, .24, .42).rotation.z = s * .25
   }
-  shape(group, box, navy, 0, .17, -.39, .065, .18, .14)
-  shape(group, box, core, 0, .264, -.39, .041, .032, .09)
+
+  // 1. Pulse Blaster (balanced standard barrel)
+  const pulse = new T.Group()
+  tube(pulse, navy, 0, .01, -.22, .185, .58)
+  tube(pulse, white, 0, .01, -.41, .215, .245)
+  tube(pulse, amber, 0, .01, -.55, .182, .10)
+  tube(pulse, navy, 0, .01, -.613, .142, .095)
+  tube(pulse, core, 0, .01, -.664, .083, .017)
+  shape(pulse, box, navy, 0, .17, -.39, .065, .18, .14)
+  shape(pulse, box, core, 0, .264, -.39, .041, .032, .09)
+  group.add(pulse)
+
+  // 2. Scatter Cannon (wide twin-bore shotgun)
+  const scatter = new T.Group()
+  shape(scatter, box, white, 0, .01, -.34, .44, .22, .42)
+  for (const s of [-1, 1]) {
+    tube(scatter, navy, s * .11, .01, -.42, .125, .48)
+    tube(scatter, amber, s * .11, .01, -.63, .135, .08)
+    tube(scatter, core, s * .11, .01, -.68, .08, .02)
+  }
+  shape(scatter, box, amber, 0, -.12, -.38, .30, .10, .34)
+  shape(scatter, box, core, 0, .14, -.44, .26, .04, .18)
+  group.add(scatter)
+
+  // 3. Rail Rifle (long twin-rail accelerator with glowing coils)
+  const rail = new T.Group()
+  tube(rail, navy, 0, .01, -.46, .11, .86)
+  for (const s of [-1, 1]) {
+    shape(rail, box, white, s * .11, .01, -.52, .055, .14, .78)
+    shape(rail, box, core, s * .11, .01, -.56, .02, .05, .64)
+  }
+  for (const z of [-.28, -.52, -.76]) {
+    tube(rail, amber, 0, .01, z, .165, .055)
+    tube(rail, core, 0, .01, z - .035, .13, .025)
+  }
+  shape(rail, box, navy, 0, .19, -.36, .07, .14, .26)
+  shape(rail, box, core, 0, .27, -.36, .05, .04, .18)
+  group.add(rail)
+
+  // 4. Gatling Repeater (rotary 4-barrel cluster)
+  const repeater = new T.Group()
+  tube(repeater, white, 0, .01, -.26, .24, .24)
+  const rotary = new T.Group()
+  rotary.position.set(0, .01, 0)
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + Math.PI / 4
+    tube(rotary, navy, Math.cos(a) * .09, Math.sin(a) * .09, -.46, .055, .64)
+    tube(rotary, core, Math.cos(a) * .09, Math.sin(a) * .09, -.79, .036, .02)
+  }
+  tube(rotary, amber, 0, 0, -.58, .17, .06)
+  tube(rotary, amber, 0, 0, -.72, .16, .05)
+  repeater.add(rotary)
+  group.add(repeater)
+
+  // 5. Nova Launcher (heavy mortar cannon with energy rings)
+  const launcher = new T.Group()
+  tube(launcher, navy, 0, .01, -.36, .26, .58)
+  tube(launcher, white, 0, .01, -.56, .31, .22)
+  tube(launcher, amber, 0, .01, -.66, .33, .08)
+  tube(launcher, core, 0, .01, -.71, .22, .03)
+  for (const z of [-.24, -.40]) {
+    const coil = shape(launcher, new T.TorusGeometry(.27, .032, 6, 18), core, 0, .01, z, 1, 1, 1)
+    coil.castShadow = coil.receiveShadow = false
+  }
+  group.add(launcher)
+
+  const variants: Record<GunType, { mesh: T.Group; muzzleZ: number }> = {
+    pulse: { mesh: pulse, muzzleZ: -.68 },
+    scatter: { mesh: scatter, muzzleZ: -.70 },
+    rail: { mesh: rail, muzzleZ: -.94 },
+    repeater: { mesh: repeater, muzzleZ: -.82 },
+    launcher: { mesh: launcher, muzzleZ: -.74 },
+  }
+
   group.traverse(o => { if (o instanceof T.Mesh) { o.castShadow = false; o.receiveShadow = false } })
   const muzzle = new T.Group()
   muzzle.position.set(0, .01, -.68)
   group.add(muzzle)
-  return { group, core, muzzle }
+
+  const setType = (type: GunType) => {
+    for (const [key, variant] of Object.entries(variants) as [GunType, { mesh: T.Group; muzzleZ: number }][]) {
+      variant.mesh.visible = key === type
+    }
+    muzzle.position.z = variants[type].muzzleZ
+  }
+  setType('pulse')
+
+  return { group, core, muzzle, rotary, setType }
 }

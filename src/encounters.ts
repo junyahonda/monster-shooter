@@ -10,56 +10,58 @@ type Level = {
   waves: readonly Wave[]
 }
 
+export const bossRoster: readonly Species[] = ['storm', 'magma', 'void', 'aether', 'solar']
+
 export const levels: readonly Level[] = [
   {
     name: 'The Glimmerfields', formation: 'line', pace: 1,
     palette: { theme: 'glimmer', horizon: '#d6f5e6', sky: '#59c4de', zenith: '#217aba', ground: '#ffffff' },
-    waves: [{ members: ['leaf', 'volt', 'pyro'] }, { members: ['pyro', 'leaf', 'aqua'] }],
+    waves: [{ members: ['leaf', 'volt', 'pyro'] }, { members: ['pyro', 'leaf', 'aqua', 'venom'] }],
   },
   {
     name: 'Whispering Canopy', formation: 'wedge', pace: 1.03,
     palette: { theme: 'canopy', horizon: '#ade4a3', sky: '#3aab87', zenith: '#205b58', ground: '#9ad78a' },
-    waves: [{ members: ['leaf', 'gale', 'gale'] }, { members: ['terra', 'gale', 'leaf', 'aqua'] }],
+    waves: [{ members: ['leaf', 'gale', 'venom'] }, { members: ['terra', 'gale', 'leaf', 'aqua'] }],
   },
   {
     name: 'Tideglass Basin', formation: 'flanks', pace: 1.06,
     palette: { theme: 'basin', horizon: '#a6e9e2', sky: '#409ab6', zenith: '#244f86', ground: '#8de2ee' },
-    waves: [{ members: ['aqua', 'volt', 'aqua'] }, { members: ['aqua', 'leaf', 'volt', 'cryo'] }],
+    waves: [{ members: ['aqua', 'volt', 'steel'] }, { members: ['aqua', 'steel', 'volt', 'storm'], apex: 'storm' }],
   },
   {
     name: 'Sunken Ruins', formation: 'line', pace: 1.08,
     palette: { theme: 'ruins', horizon: '#c4c5ad', sky: '#69938a', zenith: '#334962', ground: '#c9b999' },
-    waves: [{ members: ['terra', 'aqua', 'terra', 'gale'] }, { members: ['volt', 'terra', 'gale', 'umbra'] }],
+    waves: [{ members: ['terra', 'steel', 'terra', 'gale'] }, { members: ['volt', 'terra', 'venom', 'umbra'] }],
   },
   {
     name: 'Frostspire Ridge', formation: 'wedge', pace: 1.11,
     palette: { theme: 'frost', horizon: '#e4ecff', sky: '#8da9e6', zenith: '#454b91', ground: '#b4c2ff' },
-    waves: [{ members: ['cryo', 'pyro', 'cryo', 'leaf'] }, { members: ['pyro', 'cryo', 'volt', 'plasma'] }],
+    waves: [{ members: ['cryo', 'pyro', 'cryo', 'steel'] }, { members: ['pyro', 'cryo', 'magma', 'plasma'], apex: 'magma' }],
   },
   {
     name: 'Ember Rift', formation: 'line', pace: 1.17,
     palette: { theme: 'ember', horizon: '#ffcfab', sky: '#d67a64', zenith: '#843f68', ground: '#ffc98f' },
-    waves: [{ members: ['pyro', 'volt', 'pyro', 'solar'] }, { members: ['leaf', 'pyro', 'solar', 'cryo', 'plasma'] }],
+    waves: [{ members: ['pyro', 'magma', 'volt', 'solar'] }, { members: ['leaf', 'pyro', 'solar', 'magma', 'plasma'] }],
   },
   {
     name: 'Obsidian Wastes', formation: 'wedge', pace: 1.2,
     palette: { theme: 'obsidian', horizon: '#a87990', sky: '#453b70', zenith: '#222044', ground: '#9b859b' },
-    waves: [{ members: ['terra', 'umbra', 'pyro', 'umbra'] }, { members: ['cryo', 'terra', 'plasma', 'umbra', 'gale'] }],
+    waves: [{ members: ['terra', 'umbra', 'venom', 'umbra'] }, { members: ['cryo', 'steel', 'plasma', 'void'], apex: 'void' }],
   },
   {
     name: 'Nova Hollow', formation: 'flanks', pace: 1.23,
     palette: { theme: 'nova', horizon: '#ccb5ef', sky: '#795baf', zenith: '#352454', ground: '#b9a1dc' },
-    waves: [{ members: ['plasma', 'volt', 'cryo', 'plasma', 'leaf'] }, { members: ['volt', 'plasma', 'aqua', 'solar', 'plasma'] }],
+    waves: [{ members: ['plasma', 'storm', 'cryo', 'plasma', 'leaf'] }, { members: ['volt', 'plasma', 'storm', 'solar', 'umbra'] }],
   },
   {
     name: 'Astral Spire', formation: 'flanks', pace: 1.27,
     palette: { theme: 'astral', horizon: '#82a8c9', sky: '#315a98', zenith: '#1d2457', ground: '#91badd' },
-    waves: [{ members: ['gale', 'umbra', 'cryo', 'aether', 'terra'] }, { members: ['volt', 'aether', 'plasma', 'umbra', 'gale'] }],
+    waves: [{ members: ['gale', 'umbra', 'storm', 'aether', 'terra'] }, { members: ['volt', 'aether', 'plasma', 'void'], apex: 'aether' }],
   },
   {
     name: 'Solar Crown', formation: 'wedge', pace: 1.3,
     palette: { theme: 'solar', horizon: '#ffe1a4', sky: '#f6a650', zenith: '#ac5138', ground: '#f4d58c' },
-    waves: [{ members: ['cryo', 'solar', 'aqua', 'plasma', 'pyro'] }, { members: ['pyro', 'solar', 'cryo'], apex: 'solar' }],
+    waves: [{ members: ['cryo', 'solar', 'magma', 'plasma', 'void'] }, { members: ['pyro', 'solar', 'storm', 'aether'], apex: 'solar' }],
   },
 ]
 
@@ -71,14 +73,14 @@ const legendary = species.filter(id => roster[id].rarity === 'legendary')
 export function getEndlessZone(level: number): Level {
   const stage = Number.isSafeInteger(level) && level > 0 ? level : 1
   const location = levels[(stage - 1) % levels.length]
-  const boss = stage % 3 === 0 ? legendary[(stage / 3 - 1) % legendary.length] : undefined
+  const boss = stage % 3 === 0 ? bossRoster[(stage / 3 - 1) % bossRoster.length] : undefined
   const size = Math.min(8, 3 + Math.floor((stage - 1) / 3))
   const eliteSlots = Math.min(4, Math.floor((stage - 1) / 2))
   const waves = location.waves.map((wave, index): Wave => {
     const apex = index === location.waves.length - 1 ? boss : undefined
     const locals = wave.members.filter(id => roster[id].rarity === 'common')
     const pool = locals.length ? locals : common
-    const elites = stage >= 7 ? [...rare, ...legendary].filter(id => id !== apex) : rare
+    const elites = (stage >= 7 ? [...rare, ...legendary] : rare).filter(id => id !== apex)
     const ordinarySlots = size - Number(Boolean(apex))
     const members = Array.from({ length: ordinarySlots }, (_, slot) => {
       const candidates = slot >= ordinarySlots - eliteSlots ? elites : pool
@@ -106,24 +108,34 @@ export const wildAttacks = {
   gale: { kind: 'ranged', windup: .74, recovery: 2.05, damage: 8, range: 16, pace: 2.5, speed: 14, label: 'Wind blade · strafe' },
   umbra: { kind: 'ranged', windup: .96, recovery: 2.5, damage: 14, range: 17, pace: 2.15, speed: 10, label: 'Shadow bolt · strafe' },
   aether: { kind: 'ranged', windup: 1.08, recovery: 2.65, damage: 16, range: 18, pace: 2.2, speed: 14, label: 'Prism bolt · strafe' },
+  venom: { kind: 'ranged', windup: .86, recovery: 2.35, damage: 9, range: 15, pace: 1.95, speed: 9.5, label: 'Acid glob · strafe' },
+  steel: { kind: 'melee', windup: .90, recovery: 1.85, damage: 16, range: 2.8, pace: 2.35, label: 'Iron charge · dodge' },
+  magma: { kind: 'melee', windup: 1.10, recovery: 2.2, damage: 20, range: 3.4, pace: 1.95, label: 'Magma slam · back away' },
+  storm: { kind: 'ranged', windup: .84, recovery: 2.25, damage: 14, range: 17, pace: 2.4, speed: 13.5, label: 'Storm burst · strafe' },
+  void: { kind: 'ranged', windup: 1.14, recovery: 2.65, damage: 18, range: 18, pace: 2.15, speed: 12, label: 'Void fan · strafe' },
 } as const satisfies Record<Species, unknown>
 
 const strongAgainst: Record<Species, readonly Species[]> = {
-  pyro: ['leaf', 'cryo'],
-  aqua: ['pyro', 'solar', 'terra'],
-  volt: ['aqua', 'plasma', 'gale'],
-  leaf: ['aqua', 'terra'],
-  cryo: ['leaf'],
-  plasma: ['cryo', 'pyro'],
-  solar: ['plasma', 'leaf', 'cryo'],
-  terra: ['volt', 'pyro'],
-  gale: ['leaf', 'umbra'],
-  umbra: ['solar', 'plasma'],
-  aether: ['umbra', 'terra'],
+  pyro: ['leaf', 'cryo', 'steel'],
+  aqua: ['pyro', 'solar', 'terra', 'magma'],
+  volt: ['aqua', 'plasma', 'gale', 'steel'],
+  leaf: ['aqua', 'terra', 'storm'],
+  cryo: ['leaf', 'gale', 'storm'],
+  plasma: ['cryo', 'pyro', 'venom'],
+  solar: ['plasma', 'leaf', 'cryo', 'void'],
+  terra: ['volt', 'pyro', 'venom', 'steel'],
+  gale: ['leaf', 'umbra', 'venom'],
+  umbra: ['solar', 'plasma', 'void'],
+  aether: ['umbra', 'terra', 'void'],
+  venom: ['leaf', 'aqua', 'storm'],
+  steel: ['cryo', 'venom', 'aether'],
+  magma: ['steel', 'cryo', 'leaf'],
+  storm: ['aqua', 'gale', 'magma'],
+  void: ['aether', 'plasma', 'storm'],
 }
 
 export function wildMaxHp(rarity: Rarity, level: number, apex: boolean) {
-  if (apex) return 420 + Math.max(0, level - levels.length) * 32
+  if (apex) return level <= levels.length ? 195 + (level - 1) * 25 : 420 + (level - levels.length) * 32
   return 64 + (level - 1) * 8 + { common: 0, rare: 18, legendary: 32 }[rarity]
 }
 

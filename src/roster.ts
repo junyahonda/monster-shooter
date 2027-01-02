@@ -10,42 +10,109 @@ export const roster = {
   gale: { name: 'Galefinch', element: 'Wind', rarity: 'common', color: '#8af2d4', glyph: '≋', ammo: 'Wind blades', ability: 'Cyclone', cooldown: 12, rate: .22, damage: 12 },
   umbra: { name: 'Umbravex', element: 'Shadow', rarity: 'rare', color: '#bb8fff', glyph: '☾', ammo: 'Seeking shadow bolts', ability: 'Eclipse Rift', cooldown: 15, rate: .39, damage: 21 },
   aether: { name: 'Aetherwing', element: 'Aether', rarity: 'legendary', color: '#85f6ff', glyph: '✦', ammo: 'Piercing prism bolts', ability: 'Astral Storm', cooldown: 17, rate: .51, damage: 32 },
+  venom: { name: 'Venospore', element: 'Poison', rarity: 'common', color: '#8cf058', glyph: '☣', ammo: 'Acid globs', ability: 'Toxic Cloud', cooldown: 13, rate: .34, damage: 15 },
+  steel: { name: 'Ferrox', element: 'Steel', rarity: 'common', color: '#b7cbd8', glyph: '⬡', ammo: 'Heavy slugs', ability: 'Iron Aegis', cooldown: 14, rate: .38, damage: 19 },
+  magma: { name: 'Magmadon', element: 'Magma', rarity: 'rare', color: '#ff6442', glyph: '▲', ammo: 'Lava shells', ability: 'Eruption', cooldown: 15, rate: .49, damage: 26 },
+  storm: { name: 'Tempestus', element: 'Storm', rarity: 'rare', color: '#76b9ff', glyph: '☈', ammo: 'Cyclone bolts', ability: 'Thunderfall', cooldown: 14, rate: .36, damage: 24 },
+  void: { name: 'Voidmaw', element: 'Void', rarity: 'legendary', color: '#c87dff', glyph: '◉', ammo: 'Singularity orbs', ability: 'Void Collapse', cooldown: 16, rate: .50, damage: 35 },
 } as const
 
 export type Species = keyof typeof roster
 export type Rarity = typeof roster[Species]['rarity']
-type PartyMember = { species: Species; level: number }
-export type Party = [PartyMember | null, PartyMember | null, PartyMember | null, PartyMember | null]
+export type PartyMember = { species: Species; level: number }
+export const partySize = 5
+export type Party = [
+  PartyMember | null,
+  PartyMember | null,
+  PartyMember | null,
+  PartyMember | null,
+  PartyMember | null,
+]
 
 export const rarityLabel: Record<Rarity, string> = { common: 'Common', rare: 'Rare', legendary: 'Legendary' }
 export const autoCycleSeconds = 5
 
+const rarityPower: Record<Rarity, number> = { common: 100, rare: 145, legendary: 200 }
+const rarityRank: Record<Rarity, number> = { common: 0, rare: 1, legendary: 2 }
+
+export function levelDamageMultiplier(level: number) {
+  return 1 + (level - 1) * .2
+}
+
+export function monsterPower(member: PartyMember) {
+  const def = roster[member.species]
+  return Math.round((rarityPower[def.rarity] + def.damage * 1.5) * levelDamageMultiplier(member.level))
+}
+
+export function startingCollection(): PartyMember[] {
+  return [{ species: 'pyro', level: 1 }, { species: 'aqua', level: 1 }]
+}
+
+export function strongestParty(collection: readonly PartyMember[]): Party {
+  const ranked = collection
+    .map((member, index) => ({ member, index, power: monsterPower(member) }))
+    .sort((a, b) =>
+      b.power - a.power ||
+      b.member.level - a.member.level ||
+      rarityRank[roster[b.member.species].rarity] - rarityRank[roster[a.member.species].rarity] ||
+      a.index - b.index
+    )
+    .slice(0, partySize)
+    .map(entry => entry.member)
+  return [
+    ranked[0] ?? null,
+    ranked[1] ?? null,
+    ranked[2] ?? null,
+    ranked[3] ?? null,
+    ranked[4] ?? null,
+  ]
+}
+
 export function startingParty(): Party {
-  return [{ species: 'pyro', level: 1 }, { species: 'aqua', level: 1 }, null, null]
+  return strongestParty(startingCollection())
 }
 
 export function autoCatchChance(species: Species) {
   return { common: .6, rare: .35, legendary: .22 }[roster[species].rarity]
 }
 
-export function levelDamageMultiplier(level: number) {
-  return 1 + (level - 1) * .2
+export type CatchResult = {
+  party: Party
+  slot: number | null
+  leveledUp: boolean
+  level: number
+  promoted: boolean
+  displaced: PartyMember | null
+  inActiveParty: boolean
+  totalCollected: number
 }
 
-export function addCatch(party: Party, species: Species, replacement?: number, levels = 1) {
-  const duplicate = party.findIndex(member => member?.species === species)
-  if (duplicate >= 0) {
-    const member = party[duplicate]!
+export function captureMonster(collection: PartyMember[], species: Species, levels = 1): CatchResult {
+  const before = strongestParty(collection).filter((member): member is PartyMember => member !== null)
+  const beforeSpecies = new Set(before.map(member => member.species))
+  let member = collection.find(entry => entry.species === species)
+  const leveledUp = Boolean(member)
+  if (member) {
     member.level += levels
-    return { slot: duplicate, leveledUp: true, level: member.level, replaced: null }
+  } else {
+    member = { species, level: levels }
+    collection.push(member)
   }
-  if (replacement !== undefined && (!Number.isInteger(replacement) || !party[replacement])) return null
-  const empty = party.indexOf(null)
-  const slot = empty < 0 ? replacement : empty
-  if (slot === undefined) return null
-  const replaced = party[slot]
-  party[slot] = { species, level: levels }
-  return { slot, leveledUp: false, level: levels, replaced }
+  const party = strongestParty(collection)
+  const afterSpecies = new Set(party.filter((entry): entry is PartyMember => entry !== null).map(entry => entry.species))
+  const foundSlot = party.findIndex(entry => entry?.species === species)
+  const slot = foundSlot >= 0 ? foundSlot : null
+  const displaced = before.find(entry => !afterSpecies.has(entry.species)) ?? null
+  return {
+    party,
+    slot,
+    leveledUp,
+    level: member.level,
+    promoted: leveledUp && !beforeSpecies.has(species) && slot !== null,
+    displaced,
+    inActiveParty: slot !== null,
+    totalCollected: collection.length,
+  }
 }
 
 export function nextSlot(party: Party, current: number, direction: -1 | 1) {

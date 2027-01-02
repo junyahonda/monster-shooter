@@ -61,6 +61,31 @@ const elements: Record<Species, Record<ElementSfx, Voice[]>> = {
     hit: [['sine', 1000, 360, .14, .20]],
     ability: [['sine', 520, 783, .38, .22], ['triangle', 780, 1175, .40, .17, .13], ['sine', 1040, 1565, .43, .14, .24]],
   },
+  venom: {
+    shot: [['sine', 310, 145, .14, .21], ['noise', 1350, 520, .12, .16]],
+    hit: [['sine', 240, 95, .11, .20], ['noise', 900, 320, .09, .14]],
+    ability: [['sawtooth', 140, 82, .38, .15], ['noise', 1450, 360, .42, .22]],
+  },
+  steel: {
+    shot: [['square', 520, 210, .11, .17], ['triangle', 840, 420, .09, .14]],
+    hit: [['square', 680, 290, .09, .16], ['noise', 2200, 1100, .07, .14]],
+    ability: [['triangle', 320, 640, .28, .22], ['square', 480, 960, .30, .14, .10]],
+  },
+  magma: {
+    shot: [['sawtooth', 180, 64, .19, .22], ['noise', 980, 210, .18, .24]],
+    hit: [['triangle', 140, 52, .14, .22], ['noise', 860, 190, .12, .20]],
+    ability: [['sawtooth', 88, 36, .46, .20], ['noise', 1200, 160, .48, .28]],
+  },
+  storm: {
+    shot: [['square', 820, 240, .11, .15], ['noise', 2400, 740, .12, .19]],
+    hit: [['square', 490, 110, .10, .16], ['noise', 2600, 820, .08, .16]],
+    ability: [['sawtooth', 210, 760, .22, .18], ['noise', 2800, 420, .40, .26, .10]],
+  },
+  void: {
+    shot: [['sine', 190, 68, .22, .25], ['sawtooth', 380, 94, .18, .14, .03]],
+    hit: [['sine', 150, 48, .16, .23], ['triangle', 310, 84, .13, .14]],
+    ability: [['sine', 120, 38, .54, .28], ['sawtooth', 240, 52, .48, .16, .11], ['noise', 1100, 180, .44, .18, .15]],
+  },
 }
 
 const common: Record<CommonSfx, Voice[]> = {

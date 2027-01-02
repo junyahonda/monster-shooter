@@ -740,7 +740,7 @@ export class Game {
       if (m.warning.visible) {
         const attack = wildAttacks[m.species]
         m.warning.position.set(m.x, groundY + .19, m.z)
-        m.warning.scale.setScalar(attack.kind === 'melee' ? attack.range : m.apex ? 1.8 : 1.15)
+        m.warning.scale.setScalar(attack.kind === 'melee' ? (m.apex ? attack.range * 1.15 : attack.range) : m.apex ? 1.8 : 1.15)
       }
 
       // Ground status ring (pinned to ground Y)

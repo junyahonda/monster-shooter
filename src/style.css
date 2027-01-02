@@ -71,6 +71,8 @@ h1 span { color: #87dcca; }
 .field-settings label { display: flex; justify-content: space-between; gap: 6px; color: var(--paper); font-size: 12px; margin-top: 6px; }
 .field-settings output { color: var(--muted); font: 700 11px var(--mono); }
 .field-settings input { display: block; width: 100%; margin: 3px 0 0; accent-color: var(--gold); }
+.field-settings label:has(select) { align-items: center; }
+.field-settings select { background: var(--ink); color: var(--paper); border: 1px solid var(--panel-border); border-radius: 3px; font: inherit; }
 .sound-toggle { border: 1px solid #fff6d74d; border-radius: 4px; padding: 4px 5px; background: #fff6d713; color: var(--gold); font: 800 9px var(--mono); white-space: nowrap; }
 .sound-toggle:hover { background: #fff6d744; }
 .sound-toggle[aria-pressed="true"] { color: var(--muted); }
@@ -164,7 +166,7 @@ h1 span { color: #87dcca; }
 .metric span { font-size: 9px; white-space: nowrap; }
 .metric strong { font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; }
 .health-track,.ability-track { background: #d5efde2c; height: 5px; border-radius: 3px; overflow: hidden; margin-top: 5px; }
-.health-track i,.ability-track i { display: block; height: 100%; width: 100%; background: #96e5b2; transition: width .18s; }
+.health-track i,.ability-track i { display: block; height: 100%; background: #96e5b2; transition: transform .18s; }
 .health.critical #hp { color: #ff9d9d; }
 .health.critical .health-track i { background: #ff7979; }
 
@@ -192,7 +194,7 @@ h1 span { color: #87dcca; }
 .slot-copy small { font-size: 10px; display: block; line-height: 1.2; color: #cfe0d5; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cycle { display: flex; align-items: center; gap: 6px; margin-top: 5px; color: var(--muted); font: 800 9px var(--mono); letter-spacing: .05em; }
 .cycle-track { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: #d5efde2c; }
-.cycle-track i { display: block; height: 100%; width: 0; background: var(--element); }
+.cycle-track i { display: block; height: 100%; transform: scaleX(0); background: var(--element); }
 .controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; color: #c5dcd3; font-size: 10px; padding-top: 6px; }
 .controls span { white-space: nowrap; }
 .controls kbd { font-size: 9px; padding: 1px 4px; }
@@ -200,6 +202,7 @@ h1 span { color: #87dcca; }
 .dash kbd { font-size: 9px; padding: 1px 4px; }
 .dash-track { flex: 1; min-width: 10px; height: 3px; overflow: hidden; border-radius: 2px; background: #fff6d738; }
 .dash-track i { display: block; height: 100%; background: currentColor; }
+.streak-track i,.health-track i,.ability-track i,.cycle-track i,.dash-track i { width: 100%; transform-origin: left; }
 
 .ability { display: grid; grid-template-columns: 34px 1fr; gap: 8px; align-items: center; padding: 9px 10px; }
 .ability-symbol { background: color-mix(in srgb,var(--element) 24%,#112733); border: 1px solid var(--element); height: 36px; display: grid; place-items: center; border-radius: 6px; font-size: 22px; color: var(--element); }

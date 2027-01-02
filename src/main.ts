@@ -1,5 +1,5 @@
 import { Sfx } from './audio'
-import { Game } from './game'
+import type { Game } from './game'
 import { dashCooldown } from './combat'
 import { fireInterval, levelRepair, levels, suitIntegrity } from './encounters'
 import type { GameMode } from './encounters'
@@ -110,6 +110,7 @@ app.innerHTML = `
           <input id="volume" type="range" min="0" max="100" step="1">
           <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity"></output></label>
           <input id="sensitivity" type="range" min="25" max="250" step="5">
+          <label for="quality">Graphics quality <select id="quality"><option value="high">High</option><option value="low">Low</option></select></label>
         </section>
       </aside>
     </div>
@@ -117,10 +118,23 @@ app.innerHTML = `
   </section>
 `
 
-function el<T extends HTMLElement = HTMLElement>(id: string) { return document.getElementById(id) as T }
+const elements = new Map<string, HTMLElement>()
+function el<T extends HTMLElement = HTMLElement>(id: string) {
+  let node = elements.get(id)
+  if (!node) elements.set(id, node = document.getElementById(id)!)
+  return node as T
+}
 function set(id: string, value: string) {
   const node = el(id)
   if (node.textContent !== value) node.textContent = value
+}
+function hide(node: HTMLElement, hidden: boolean) {
+  if (node.hidden !== hidden) node.hidden = hidden
+}
+function fill(id: string, progress: number) {
+  const style = el(id).style
+  const transform = `scaleX(${Math.round(progress * 1000) / 1000})`
+  if (style.transform !== transform) style.transform = transform
 }
 const screen = el('screen')
 const hud = el('hud')
@@ -130,6 +144,7 @@ let selectedMode: GameMode = 'expedition'
 let hasStarted = false
 const volume = el<HTMLInputElement>('volume')
 const sensitivity = el<HTMLInputElement>('sensitivity')
+const quality = el<HTMLSelectElement>('quality')
 const storage = (() => { try { return window.localStorage } catch { return undefined } })()
 const settings = loadSettings(storage)
 let progress = loadProgress(storage)
@@ -137,6 +152,8 @@ const audio = new Sfx()
 audio.setLevel(settings.volume, settings.muted)
 let game: Game
 let renderedParty = ''
+let renderedReactionColor: string | undefined
+let savedRun: Pick<Game, 'score' | 'level' | 'result' | 'mode'> | undefined
 let aimMode: 'menu' | 'requesting' | 'locked' | 'drag' = 'menu'
 let lockAttempt = 0
 let pointer: number | undefined
@@ -153,6 +170,7 @@ let nextRadarDraw = 0
 function drawSettings() {
   volume.value = String(Math.round(settings.volume * 100))
   sensitivity.value = String(Math.round(settings.sensitivity * 100))
+  quality.value = settings.quality
   set('volume-value', volume.value + '%')
   set('sensitivity-value', settings.sensitivity.toFixed(2) + '×')
   sensitivity.setAttribute('aria-valuetext', settings.sensitivity.toFixed(2) + ' times')
@@ -163,11 +181,20 @@ function drawSettings() {
 function toggleMute() {
   settings.muted = !settings.muted
   audio.setLevel(settings.volume, settings.muted)
-  if (settings.muted) audio.stop()
-  else void audio.unlock().then(() => audio.play('toggle'))
+  if (settings.muted) void audio.suspend()
+  else previewAudio()
   saveSettings(storage, settings)
   drawSettings()
   if (game?.running) toast(settings.muted ? 'Sound muted · M to unmute' : 'Sound on')
+}
+
+function previewAudio() {
+  if (settings.muted || !settings.volume || document.hidden) return
+  void audio.unlock().then(() => {
+    if (document.hidden || settings.muted) return
+    audio.play('toggle')
+    if (aimMode === 'menu') void audio.suspend(true)
+  })
 }
 
 for (const id of ['menu-mute', 'hud-mute']) el(id).addEventListener('click', toggleMute)
@@ -178,12 +205,24 @@ volume.addEventListener('input', () => {
   drawSettings()
 })
 volume.addEventListener('change', () => {
-  if (!settings.muted && settings.volume) void audio.unlock().then(() => audio.play('toggle'))
+  if (settings.volume) previewAudio()
+  else void audio.suspend()
 })
 sensitivity.addEventListener('input', () => {
   settings.sensitivity = sensitivity.valueAsNumber / 100
   saveSettings(storage, settings)
   drawSettings()
+})
+quality.addEventListener('change', () => {
+  settings.quality = quality.value === 'low' ? 'low' : 'high'
+  saveSettings(storage, settings)
+  game?.setQuality(settings.quality)
+})
+modePicker.addEventListener('change', event => {
+  const input = event.target as HTMLInputElement
+  selectedMode = input.value === 'endless' ? 'endless' : 'expedition'
+  if (!hasStarted) set('description', selectedMode === 'endless' ? endlessBrief : expeditionBrief)
+  set('deploy-label', selectedMode === 'endless' ? 'Start Endless Mode' : 'Enter the reserve')
 })
 document.addEventListener('keydown', event => {
   if (event.key.toLowerCase() !== 'm' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
@@ -204,7 +243,10 @@ function drawProgress() {
 drawProgress()
 
 function saveRunProgress() {
-  progress = recordProgress(storage, progress, game.score, game.level, game.result === 'won', game.mode)
+  const { score, level, result, mode } = game
+  if (score === savedRun?.score && level === savedRun.level && result === savedRun.result && mode === savedRun.mode) return
+  savedRun = { score, level, result, mode }
+  progress = recordProgress(storage, progress, score, level, result === 'won', mode)
 }
 
 function advanceEndless() {
@@ -277,18 +319,18 @@ function drawRadar(force: boolean) {
 
 function drawHud(forceRadar = false) {
   if (!game.running) return
-  saveRunProgress()
   if (game.levelComplete) {
     if (game.mode === 'endless') advanceEndless()
     else { pause('level'); return }
   }
+  if (game.score !== savedRun?.score || game.level !== savedRun.level) saveRunProgress()
   const notice = game.catchNotice
   const showNotice = notice && notice.until > game.time
   const catchNotice = el('catch-notice')
-  catchNotice.hidden = !showNotice
+  hide(catchNotice, !showNotice)
   if (showNotice) {
-    catchNotice.dataset.tone = notice.tone
-    catchNotice.dataset.rarity = notice.rarity
+    if (catchNotice.dataset.tone !== notice.tone) catchNotice.dataset.tone = notice.tone
+    if (catchNotice.dataset.rarity !== notice.rarity) catchNotice.dataset.rarity = notice.rarity
     set('catch-notice', notice.text)
   }
   const newSlot = showNotice ? notice.slot : undefined
@@ -318,24 +360,25 @@ function drawHud(forceRadar = false) {
     hud.style.setProperty('--element', roster[game.species].color)
   }
   set('hp', String(Math.ceil(game.hp)))
-  el('hp').title = `Maximum integrity: ${game.maxHp}`
+  const hpTitle = `Maximum integrity: ${game.maxHp}`
+  if (el('hp').title !== hpTitle) el('hp').title = hpTitle
   const integrity = game.hp / game.maxHp
-  el('health-fill').style.width = 100 * integrity + '%'
+  fill('health-fill', integrity)
   el('hp').closest('.health')!.classList.toggle('critical', integrity <= .3)
-  el('cycle-fill').style.width = 100 * game.cycleProgress + '%'
+  fill('cycle-fill', game.cycleProgress)
   set('score', String(game.score).padStart(4, '0'))
   set('caught', String(game.caught).padStart(2, '0'))
   const streakBadge = el('streak-badge')
   const streak = game.streak, overdrive = game.overdrive
-  streakBadge.hidden = !streak && !overdrive
+  hide(streakBadge, !streak && !overdrive)
   if (!streakBadge.hidden) {
     streakBadge.classList.toggle('overdrive', overdrive)
     set('streak-label', streak ? `${overdrive ? 'OVERDRIVE' : 'STREAK'} · ${streak} · ×${game.scoreMultiplier}` : 'OVERDRIVE')
-    el('streak-fill').style.width = 100 * game.streakProgress + '%'
+    fill('streak-fill', game.streakProgress)
   }
   const endless = game.mode === 'endless'
   set('hud-mode', endless ? 'ENDLESS MODE' : 'WILDSPARK RESERVE')
-  el('hud-record').hidden = !endless
+  hide(el('hud-record'), !endless)
   if (endless) set('hud-record', endlessRecord())
   set('zone', zoneLabel(game.level, game.zone.name))
   set('level', endless ? twoDigits(game.level) : `${twoDigits(game.level)} / ${twoDigits(levels.length)}`)
@@ -347,20 +390,23 @@ function drawHud(forceRadar = false) {
     el('wave-progress').innerHTML = Array.from({ length: game.waveSize }, (_, i) => `<i class="${i < game.inWave ? 'filled' : ''}"></i>`).join('')
   }
   const rest = game.breakSeconds
-  el('wave-break').hidden = !rest
+  hide(el('wave-break'), !rest)
   if (rest) set('wave-break', `NEXT WAVE IN ${rest}s`)
   const remaining = game.cooldowns[game.active]
   set('ability-status', remaining ? `RECHARGING · ${Math.ceil(remaining)}s` : '●  READY')
-  el('ability-fill').style.width = 100 * (1 - remaining / roster[game.species].cooldown) + '%'
+  fill('ability-fill', 1 - remaining / roster[game.species].cooldown)
   const dash = game.dashRemaining
   set('dash-status', dash > 0 ? `DASH ${(Math.ceil(dash * 10) / 10).toFixed(1)}s` : 'DASH READY')
-  el('dash-fill').style.width = 100 * (1 - dash / dashCooldown) + '%'
+  fill('dash-fill', 1 - dash / dashCooldown)
   const reaction = game.reactionNotice
   const reactionNotice = el('reaction-notice')
-  reactionNotice.hidden = !reaction || reaction.until <= game.time
+  hide(reactionNotice, !reaction || reaction.until <= game.time)
   if (reaction && !reactionNotice.hidden) {
     set('reaction-notice', reaction.text)
-    reactionNotice.style.color = reaction.color
+    if (renderedReactionColor !== reaction.color) {
+      renderedReactionColor = reaction.color
+      reactionNotice.style.color = reaction.color
+    }
   }
   drawRadar(forceRadar)
 }
@@ -378,9 +424,9 @@ function pause(mode: 'paused' | 'level' | 'end', announce = true) {
   const won = mode === 'end' && game.result === 'won'
   aimMode = 'menu'
   lockAttempt++
-  game.running = false
   game.keys.clear()
   game.firing = mouseFiring = false
+  game.pause()
   clearPointer()
   if (document.pointerLockElement === game.renderer.domElement) document.exitPointerLock()
   if (mode === 'end' && announce) audio.finishRun(won)
@@ -388,6 +434,7 @@ function pause(mode: 'paused' | 'level' | 'end', announce = true) {
     audio.stop()
     if (announce) audio.play('pause')
   }
+  void audio.suspend(announce && !document.hidden && !settings.muted)
   clearTimeout(toastTimer)
   clearTimeout(critTimer)
   el('toast').classList.remove('show')
@@ -439,16 +486,60 @@ function feedback(kind: 'hit' | 'crit' | 'defeat' | 'hurt' | 'end') {
   }
 }
 
-try {
-  game = new Game(el('world'), el('tags'), drawHud, toast, feedback, (...sound) => audio.play(...sound))
-} catch (error) {
-  console.error('Monster Shooter could not initialize WebGL', error)
-  set('description', 'WebGL 2 is required. Enable hardware acceleration or try a browser with WebGL 2 support, then reload.')
-  deploy.disabled = true
-  modePicker.disabled = true
+let GameClass: typeof Game | undefined
+let loadingGame: Promise<typeof Game> | undefined
+let requestAim: (() => void) | undefined
+function loadGame() {
+  return loadingGame ??= import('./game').then(module => GameClass = module.Game).catch(error => {
+    loadingGame = undefined
+    throw error
+  })
 }
 
-if (game!) {
+const prefetchGame = () => { if (!GameClass) void loadGame().catch(() => {}) }
+deploy.addEventListener('pointerenter', prefetchGame)
+deploy.addEventListener('focus', prefetchGame)
+deploy.addEventListener('click', async () => {
+  if (requestAim) { requestAim(); return }
+  deploy.disabled = modePicker.disabled = true
+  if (!GameClass) {
+    if (!settings.muted && settings.volume) void audio.unlock()
+    set('deploy-label', 'Loading the reserve…')
+    try {
+      await loadGame()
+    } catch (error) {
+      console.error('Monster Shooter could not load the arena', error)
+      set('deploy-label', 'Retry loading')
+      void audio.suspend()
+      deploy.disabled = modePicker.disabled = false
+      return
+    }
+  }
+  if (document.hidden) {
+    set('deploy-label', selectedMode === 'endless' ? 'Start Endless Mode' : 'Enter the reserve')
+    void audio.suspend()
+    deploy.disabled = modePicker.disabled = false
+    return
+  }
+  try {
+    game = new GameClass!(el('world'), el('tags'), drawHud, toast, feedback, (...sound) => audio.play(...sound), settings.quality)
+  } catch (error) {
+    console.error('Monster Shooter could not initialize WebGL', error)
+    set('description', 'WebGL 2 is required. Enable hardware acceleration or try a browser with WebGL 2 support, then reload.')
+    set('deploy-label', 'Arena unavailable')
+    void audio.suspend()
+    return
+  }
+  requestAim = bindGame()
+  requestAim()
+})
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return
+  if (aimMode === 'menu') void audio.suspend()
+  else pause('paused', false)
+})
+
+function bindGame() {
   const canvas = game.renderer.domElement
   canvas.setAttribute('aria-label', 'Wildspark Reserve arena')
   const isLocked = () => document.pointerLockElement === canvas
@@ -456,13 +547,16 @@ if (game!) {
   let legacyLockRequest = false
   const start = (mode: 'locked' | 'drag') => {
     aimMode = mode
-    if (!hasStarted || game.result) game.reset(selectedMode)
-    else if (game.levelComplete) game.advanceLevel()
+    if (!hasStarted || game.result) {
+      game.reset(selectedMode)
+      savedRun = undefined
+    } else if (game.levelComplete) game.advanceLevel()
     hasStarted = true
-    game.running = true
+    game.resume()
     screen.hidden = true
     hud.hidden = false
     deploy.disabled = false
+    saveRunProgress()
     drawHud(true)
     const attempt = lockAttempt
     void unlock.then(() => { if (game.running && attempt === lockAttempt) audio.play('resume') })
@@ -478,7 +572,7 @@ if (game!) {
     const attempt = ++lockAttempt
     deploy.disabled = true
     modePicker.disabled = true
-    unlock = audio.unlock()
+    unlock = !settings.muted && settings.volume ? audio.unlock() : Promise.resolve()
     legacyLockRequest = false
     try {
       const result = canvas.requestPointerLock()
@@ -500,15 +594,6 @@ if (game!) {
   })
   canvas.addEventListener('contextmenu', event => { if (game.playing) event.preventDefault() })
 
-  deploy.addEventListener('click', () => {
-    if (aimMode === 'menu') requestAim()
-  })
-  modePicker.addEventListener('change', event => {
-    const input = event.target as HTMLInputElement
-    selectedMode = input.value === 'endless' ? 'endless' : 'expedition'
-    if (!hasStarted) set('description', selectedMode === 'endless' ? endlessBrief : expeditionBrief)
-    set('deploy-label', selectedMode === 'endless' ? 'Start Endless Mode' : 'Enter the reserve')
-  })
   document.addEventListener('pointerlockchange', () => {
     if (isLocked()) {
       if (aimMode === 'requesting') start('locked')
@@ -604,5 +689,5 @@ if (game!) {
     if (event.code === 'KeyF') updateFiring()
   })
   window.addEventListener('blur', () => { pause('paused', false) })
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause('paused', false) })
+  return requestAim
 }

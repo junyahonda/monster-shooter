@@ -32,6 +32,7 @@ test('every layout keeps a clear arrival, connected cover gaps and bounds as the
       const walls = buildWalls(layout, limit)
       assert.equal(resolveCircleWalls(0, 0, 6, walls, limit).hit, false, layout)
       walls.forEach((a, i) => {
+        assert.deepEqual([a.minX, a.maxX, a.minZ, a.maxZ], [a.x - a.w / 2, a.x + a.w / 2, a.z - a.d / 2, a.z + a.d / 2])
         assert.ok(limit - Math.max(Math.abs(a.x) + a.w / 2, Math.abs(a.z) + a.d / 2) >= 4.5, layout)
         for (const b of walls.slice(i + 1)) {
           const dx = Math.max(0, Math.abs(a.x - b.x) - (a.w + b.w) / 2)
@@ -77,6 +78,8 @@ test('shot segments take the nearest wall at its terrain-relative height and can
   assert.ok(top > ridgeWall.h)
   assert.equal(hitsWall(at(0, top - .01, 18), at(-16, top - .01, 18), [ridgeWall], 'frost_ridge'), .25)
   assert.equal(hitsWall(at(0, top + .01, 18), at(-16, top + .01, 18), [ridgeWall], 'frost_ridge'), null)
+  const walls = buildWalls('courtyard', 42)
+  assert.equal(hitsWall(at(0), at(-40), walls, 'meadow'), (17 - 1.2) / 40)
 })
 
 test('navigation takes the direct route when open and goes around successive cover corners when blocked', () => {

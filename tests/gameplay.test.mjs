@@ -1,18 +1,93 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
+import { Group, Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createServer } from 'vite'
 import { buildWalls, resolveCircleWalls, terrainHeight } from '../src/maps.ts'
 import { captureMonster, startingCollection, strongestParty } from '../src/roster.ts'
 
-let server, Game, getEndlessZone, levels, loadProgress, recordProgress
+let server, Game, makeArena, getEndlessZone, levels, loadProgress, recordProgress
 before(async () => {
   server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false, watch: null } })
   Game = (await server.ssrLoadModule('/src/game.ts')).Game
+  ;({ makeArena } = await server.ssrLoadModule('/src/art.ts'))
   ;({ getEndlessZone, levels } = await server.ssrLoadModule('/src/encounters.ts'))
   ;({ loadProgress, recordProgress } = await server.ssrLoadModule('/src/progress.ts'))
 })
 after(async () => server?.close())
+
+test('frame scheduling stops while paused, hidden or between levels', t => {
+  const document = { hidden: false }
+  const request = t.mock.fn(() => 42)
+  const cancel = t.mock.fn()
+  const globals = { document, requestAnimationFrame: request, cancelAnimationFrame: cancel }
+  const original = Object.fromEntries(Object.keys(globals).map(key => [key, globalThis[key]]))
+  Object.assign(globalThis, globals)
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete globalThis[key]
+      else globalThis[key] = value
+    }
+  })
+  const render = t.mock.fn()
+  const game = Object.assign(Object.create(Game.prototype), { render, wallsKey: 'courtyard:42', frame() {} })
+  game.resume()
+  game.resume()
+  assert.equal(request.mock.callCount(), 1)
+  game.pause()
+  assert.deepEqual(cancel.mock.calls[0].arguments, [42])
+  assert.equal(render.mock.callCount(), 1)
+  document.hidden = true
+  game.resume()
+  assert.equal(request.mock.callCount(), 1)
+  document.hidden = false
+  game.levelComplete = true
+  game.resume()
+  assert.equal(request.mock.callCount(), 1)
+  game.levelComplete = false
+  game.resume()
+  assert.equal(request.mock.callCount(), 2)
+})
+
+test('arena batches cover and decorations, skips unchanged terrain and disposes resized cover batches', t => {
+  const scene = new Scene()
+  const arena = makeArena(scene)
+  const first = levels[0]
+  const walls = buildWalls(first.layout, first.arenaLimit)
+  arena.setZone(first.palette, first.terrain, walls, first.arenaLimit)
+  const ground = scene.children.find(child => child.geometry?.attributes.color)
+  const { position, color } = ground.geometry.attributes
+  const versions = [position.version, color.version]
+  const batches = []
+  scene.traverse(node => { if (node.isInstancedMesh) batches.push(node) })
+  const cover = batches.filter(node => node.count === walls.length && node.geometry.type === 'BoxGeometry')
+  assert.equal(cover.length, 2)
+  assert.ok(cover.every(node => node.castShadow && node.receiveShadow))
+  assert.ok(batches.some(node => node.count === 1380 && !node.castShadow && !node.receiveShadow))
+  const matrix = new Matrix4()
+  cover[0].getMatrixAt(0, matrix)
+  assert.equal(matrix.elements[12], walls[0].x)
+  const coverVersion = cover[0].instanceMatrix.version
+
+  arena.setZone(first.palette, first.terrain, walls, first.arenaLimit)
+  assert.deepEqual([position.version, color.version], versions)
+  assert.equal(cover[0].instanceMatrix.version, coverVersion)
+  arena.setZone({ ...first.palette, ground: '#123456' }, first.terrain, walls, first.arenaLimit)
+  assert.deepEqual([position.version, color.version], [versions[0], versions[1] + 1])
+
+  const dispose = t.mock.fn()
+  for (const batch of cover) batch.addEventListener('dispose', dispose)
+  const next = levels[1]
+  arena.setZone(next.palette, next.terrain, [], next.arenaLimit)
+  assert.equal(dispose.mock.callCount(), 2)
+  assert.ok(position.version > versions[0])
+  assert.ok(cover.every(node => !node.parent))
+
+  const sun = scene.children.find(node => node.isDirectionalLight && node.castShadow)
+  arena.setShadows(false)
+  assert.equal(sun.castShadow, false)
+  arena.setShadows(true)
+  assert.equal(sun.castShadow, true)
+})
 
 function gameWith(...monsters) {
   const collection = startingCollection()
@@ -448,6 +523,7 @@ test('a blocked wild chases around cover rather than winding up through it', () 
   game.updateWildAttack(target, 0, -5, 5, .05)
   assert.equal(target.windup, 0)
   assert.ok(Math.abs(target.x) > 0)
+  assert.ok(target.route.waypoint)
   target.attack = 100
   for (let i = 0; i < 120 && target.z > -3.5; i++) {
     const dx = -target.x, dz = -5 - target.z
@@ -455,6 +531,25 @@ test('a blocked wild chases around cover rather than winding up through it', () 
     assert.equal(resolveCircleWalls(target.x, target.z, .75, game.walls, game.zone.arenaLimit).hit, false)
   }
   assert.ok(target.z <= -3.5)
+})
+
+test('wild routes reuse a recent direct path and refresh on expiry or player relocation', () => {
+  const target = Object.assign(wild('leaf', 100), { aggro: true, attack: 20, windup: 0, phase: 0, maxHp: 100 })
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  const step = (time, x) => {
+    game.time = time
+    game.camera.position.set(x, 2.04, -8)
+    const dx = x - target.x, dz = -8 - target.z
+    game.updateWildAttack(target, dx, dz, Math.hypot(dx, dz), .05)
+    return target.route
+  }
+  const route = step(0, 0)
+  assert.equal(route.waypoint, null)
+  assert.equal(step(.1, .5), route)
+  const relocated = step(.2, 2)
+  assert.notEqual(relocated, route)
+  assert.notEqual(step(.5, 2), relocated)
 })
 
 test('both sides hit maze cover before reaching targets behind it, even with piercing ammo', t => {

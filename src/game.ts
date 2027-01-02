@@ -17,6 +17,7 @@ import type { Rarity, Species } from './roster'
 import { comboMultiplier, comboWindow, defeatScore, emptyCombo, isShinySpawn, overdriveDuration, recordDefeat, rollWildsparkBoon, shinyCatchChance, shinyCatchLevels, surpriseShotModifiers } from './surprises'
 
 const worldUp = new T.Vector3(0, 1, 0)
+const waveBreather = 8
 const shotGeometry = new T.IcosahedronGeometry(1, 1)
 const dropGeometry = new T.SphereGeometry(1, 10, 7)
 const leafGeometry = new T.SphereGeometry(1, 6, 4)
@@ -653,11 +654,14 @@ export class Game {
 
   private settleEncounter() {
     if (this.wave === this.zone.waves.length) {
-      if (this.mode !== 'endless' && this.level === levels.length) this.end('won')
+      if (this.mode === 'endless') {
+        this.nextWave = this.time + waveBreather
+        this.message('Zone cleared · get ready for the next arena')
+      } else if (this.level === levels.length) this.end('won')
       else this.levelComplete = true
       return
     }
-    this.nextWave = this.time + 4
+    this.nextWave = this.time + waveBreather
     const restored = this.repair(22)
     this.message(`Wave cleared · ${restored ? `+${restored} integrity` : 'suit at full integrity'}`)
   }
@@ -1222,17 +1226,23 @@ export class Game {
       this.cooldowns = this.cooldowns.map(timer => Math.max(0, timer - dt))
       this.move(dt)
       if (this.nextWave && this.time >= this.nextWave) {
-        this.nextWave = this.inWave = 0
-        this.wave++
-        this.spawnWave()
-        const apex = this.zone.waves[this.wave - 1].apex
-        this.message(apex ? `Final wave · Apex ${roster[apex].name}` : `Wave ${this.wave} · wild monsters incoming`)
+        this.nextWave = 0
+        if (this.wave === this.zone.waves.length) this.levelComplete = true
+        else {
+          this.inWave = 0
+          this.wave++
+          this.spawnWave()
+          const apex = this.zone.waves[this.wave - 1].apex
+          this.message(apex ? `Final wave · Apex ${roster[apex].name}` : `Wave ${this.wave} · wild monsters incoming`)
+        }
       }
-      this.updateSpark()
-      if (this.firing) this.fire()
-      this.updateShots(dt)
-      this.recoil *= Math.exp(-dt * 15)
-      this.switchAnim = Math.max(0, this.switchAnim - dt * 5.2)
+      if (this.playing) {
+        this.updateSpark()
+        if (this.firing) this.fire()
+        this.updateShots(dt)
+        this.recoil *= Math.exp(-dt * 15)
+        this.switchAnim = Math.max(0, this.switchAnim - dt * 5.2)
+      }
     }
     const visualTime = this.time
     this.arena.update(visualTime)

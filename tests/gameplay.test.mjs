@@ -48,35 +48,33 @@ test('frame scheduling stops while paused, hidden or between levels', t => {
   assert.equal(request.mock.callCount(), 2)
 })
 
-test('a zone cleared between animation frames still reaches the HUD without simulating another tick', t => {
+test('an Expedition zone cleared between frames reaches the HUD without simulating another tick', t => {
   const previousDocument = globalThis.document
   globalThis.document = { hidden: false }
   t.after(() => {
     if (previousDocument === undefined) delete globalThis.document
     else globalThis.document = previousDocument
   })
-  for (const mode of ['expedition', 'endless']) {
-    const game = gameWith()
-    game.mode = mode
-    game.wave = game.zone.waves.length
-    game.arena = { update() {} }
-    game.updateHud = t.mock.fn()
-    game.updateWild = t.mock.fn()
-    game.render = t.mock.fn()
-    game.move = t.mock.fn()
-    game.frameId = 42
-    game.last = 1000
-    game.settleEncounter()
-    assert.equal(game.levelComplete, true)
-    assert.equal(game.running, true)
+  const game = gameWith()
+  game.mode = 'expedition'
+  game.wave = game.zone.waves.length
+  game.arena = { update() {} }
+  game.updateHud = t.mock.fn()
+  game.updateWild = t.mock.fn()
+  game.render = t.mock.fn()
+  game.move = t.mock.fn()
+  game.frameId = 42
+  game.last = 1000
+  game.settleEncounter()
+  assert.equal(game.levelComplete, true)
+  assert.equal(game.running, true)
 
-    game.frame(1016)
-    assert.equal(game.updateHud.mock.callCount(), 1, mode)
-    assert.equal(game.render.mock.callCount(), 1, mode)
-    assert.equal(game.move.mock.callCount(), 0, mode)
-    assert.equal(game.time, 0, mode)
-    assert.equal(game.frameId, undefined, mode)
-  }
+  game.frame(1016)
+  assert.equal(game.updateHud.mock.callCount(), 1)
+  assert.equal(game.render.mock.callCount(), 1)
+  assert.equal(game.move.mock.callCount(), 0)
+  assert.equal(game.time, 0)
+  assert.equal(game.frameId, undefined)
 })
 
 test('arena batches cover and decorations, skips unchanged terrain and disposes resized cover batches', t => {
@@ -439,6 +437,50 @@ test('the firing slot level scales both launched ammo and ability damage', t => 
   assert.equal(target.burnDamage, 5.5 * 1.2)
 })
 
+function stubBreatherFrame(t, game) {
+  const previousDocument = globalThis.document
+  globalThis.document = { hidden: false }
+  t.after(() => {
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+  })
+  Object.assign(game, {
+    arena: { update() {}, setZone: t.mock.fn() }, bursts: [], damageNumbers: [],
+    last: 1000, lastSwitch: 0, move() {}, updateSpark() {}, fire() {}, updateShots() {},
+    updateWild() {}, updateHud: t.mock.fn(), render() {}, requestFrame() {}, spawnWave: t.mock.fn(),
+  })
+}
+
+test('both modes wait eight seconds after the last monster before spawning the next wave', t => {
+  const game = gameWith()
+  stubBreatherFrame(t, game)
+  t.mock.method(Math, 'random', () => .99)
+  for (const mode of ['expedition', 'endless']) {
+    const first = wild('leaf', 20), last = wild('pyro', 20)
+    Object.assign(game, { mode, monsters: [first, last], wave: 1, inWave: 0, time: 10, last: 1000, hp: 70 })
+    game.spawnWave.mock.resetCalls()
+    game.damage(first, 20)
+    assert.equal(game.breakSeconds, 0)
+    assert.equal(game.spawnWave.mock.callCount(), 0)
+    game.damage(last, 20)
+    assert.equal(game.monsters.length, 0)
+    assert.equal(game.inWave, 2)
+    assert.equal(game.hp, 92)
+    assert.equal(game.breakSeconds, 8)
+
+    game.time = 17.96875
+    game.frame(1016)
+    assert.equal(game.breakSeconds, 1)
+    assert.equal(game.wave, 1)
+    assert.equal(game.spawnWave.mock.callCount(), 0)
+    game.frame(1032)
+    assert.equal(game.breakSeconds, 0)
+    assert.equal(game.wave, 2)
+    assert.equal(game.inWave, 0)
+    assert.equal(game.spawnWave.mock.callCount(), 1)
+  }
+})
+
 test('clearing a zone immediately settles and advances with the same collection and score', t => {
   t.mock.method(Math, 'random', () => 0)
   const target = wild('volt', 20)
@@ -454,6 +496,7 @@ test('clearing a zone immediately settles and advances with the same collection 
   game.shots.push({ kind: 'enemy', life: 1, mesh: new Group() })
   game.damage(target, 20)
   assert.equal(game.levelComplete, true)
+  assert.equal(game.breakSeconds, 0)
   assert.equal(game.playing, false)
   assert.equal(game.shots[0].life, 0)
   assert.equal(game.advanceLevel(), true)
@@ -484,21 +527,30 @@ test('only finishing the last zone wins after defeating the final Apex boss', t 
   assert.equal(game.advanceLevel(), false)
 })
 
-test('endless continues past the last expedition zone and keeps the crew, score, and held controls', t => {
+test('endless waits eight seconds at the end of a zone before continuing with the same crew, score, and controls', t => {
   const game = gameWith()
+  stubBreatherFrame(t, game)
   game.mode = 'endless'
   game.level = levels.length
   game.wave = game.zone.waves.length
   game.camera = new PerspectiveCamera()
-  game.arena = { setZone: t.mock.fn() }
-  game.spawnWave = t.mock.fn()
-  game.bursts = game.damageNumbers = []
   game.score = 1200
   game.keys.add('KeyW')
   game.firing = true
   addSpecies(game, 'umbra')
   game.settleEncounter()
   assert.equal(game.result, null)
+  assert.equal(game.breakSeconds, 8)
+  assert.equal(game.advanceLevel(), false)
+  game.time = 7.96875
+  game.frame(1016)
+  assert.equal(game.breakSeconds, 1)
+  assert.equal(game.levelComplete, false)
+  assert.equal(game.spawnWave.mock.callCount(), 0)
+  game.frame(1032)
+  assert.equal(game.levelComplete, true)
+  assert.equal(game.breakSeconds, 0)
+  assert.equal(game.updateHud.mock.callCount(), 2)
   assert.equal(game.advanceLevel(), true)
   assert.equal(game.level, levels.length + 1)
   assert.deepEqual(game.zone, getEndlessZone(game.level))

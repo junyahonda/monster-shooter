@@ -11,6 +11,8 @@ const box = new T.BoxGeometry(1, 1, 1)
 const cone = new T.ConeGeometry(1, 1, 6)
 const prism = new T.CylinderGeometry(.72, 1, 1, 8)
 const crystal = new T.OctahedronGeometry(1)
+const voidRingGeo = new T.TorusGeometry(.44, .06, 6, 18)
+const apexCrownGeo = new T.TorusGeometry(.56, .065, 6, 20)
 const statusRingGeo = new T.RingGeometry(.76, .94, 24)
 statusRingGeo.rotateX(-Math.PI / 2)
 const materials = new Map<T.ColorRepresentation, T.MeshStandardMaterial>()
@@ -768,12 +770,12 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
     shape(accent, crystal, glowPaint('#9be4ff', .85), 0, .58, .02, .18, .52, .18)
   }
   if (species === 'void') {
-    const voidRing = shape(accent, new T.TorusGeometry(.44, .06, 6, 18), glowPaint(light, .85), 0, .62, -.06, 1, 1, 1)
+    const voidRing = shape(accent, voidRingGeo, glowPaint(light, .85), 0, .62, -.06, 1, 1, 1)
     voidRing.rotation.x = .55
     shape(accent, sphere, glowPaint('#ffffff', .95), 0, .62, -.06, .14, .14, .14)
   }
   if (apex) {
-    const crown = shape(accent, new T.TorusGeometry(.56, .065, 6, 20), glowPaint('#ffd878', .9), 0, .78, -.04, 1, 1, 1)
+    const crown = shape(accent, apexCrownGeo, glowPaint('#ffd878', .9), 0, .78, -.04, 1, 1, 1)
     crown.rotation.x = Math.PI / 2
     for (let i = 0; i < 4; i++) {
       const a = i * Math.PI / 2

@@ -319,10 +319,7 @@ export class Game {
     }
     const muzzle = this.gun.muzzle.getWorldPosition(new T.Vector3())
     const muzzleHit = hitsWall(this.camera.position, muzzle, this.walls, this.zone.terrain)
-    if (muzzleHit !== null) {
-      this.burst(muzzle.lerp(this.camera.position, 1 - muzzleHit), def.color, .38, .2)
-      return
-    }
+    const origin = muzzleHit === null ? muzzle : this.camera.position.clone()
     let depth = shotSpeed * ammoLife
     for (const m of this.monsters) {
       depth = targetDepth(ray, this.monsterCenter(m, this.vec), depth, ammoHitRadiusSquared * m.group.scale.x ** 2)
@@ -330,8 +327,8 @@ export class Game {
     if (this.spark) depth = targetDepth(ray, this.spark.position, depth, sparkRadius ** 2)
     for (const spread of spreads) {
       const velocity = direction.clone().applyAxisAngle(worldUp, spread).multiplyScalar(depth)
-        .add(this.camera.position).sub(muzzle).normalize().multiplyScalar(shotSpeed)
-      this.projectile('ammo', muzzle, velocity, def.color, gunDef.scale, ammoLife, species, shotDamage, multiplier, false, gunDef.splashRadius, gunDef.splashFactor)
+        .add(this.camera.position).sub(origin).normalize().multiplyScalar(shotSpeed)
+      this.projectile('ammo', origin, velocity, def.color, gunDef.scale, ammoLife, species, shotDamage, multiplier, false, gunDef.splashRadius, gunDef.splashFactor)
     }
   }
 

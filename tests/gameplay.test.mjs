@@ -533,6 +533,31 @@ test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Fl
   assert.deepEqual([target.burn, target.burnDamage], [3, 5.5])
 })
 
+test('a blocked muzzle falls back to the clear crosshair without changing an unobstructed launch', t => {
+  const game = gameWith()
+  game.camera = new PerspectiveCamera()
+  game.camera.position.set(0, 2, 0)
+  game.gun = { muzzle: new Group() }
+  game.gun.muzzle.position.set(1, 2, -2)
+  game.flash = { material: { color: { set() {} } } }
+  game.yaw = game.pitch = game.nextFire = 0
+  game.walls = [{ x: .7, z: -1, w: .5, d: 1.2, h: 4 }]
+  game.projectile = t.mock.fn()
+
+  game.fire()
+  const [, origin, velocity] = game.projectile.mock.calls[0].arguments
+  assert.deepEqual(origin, game.camera.position)
+  assert.notEqual(origin, game.camera.position)
+  assert.deepEqual(velocity.toArray(), [0, 0, -36])
+
+  game.time = 1
+  game.walls = []
+  game.fire()
+  const [, openOrigin, openVelocity] = game.projectile.mock.calls[1].arguments
+  assert.deepEqual(openOrigin, game.gun.muzzle.position)
+  assert.ok(openVelocity.x < 0)
+})
+
 test('switching gun types changes projectile fan, piercing, and launcher splash behavior', t => {
   const target = Object.assign(wild('volt', 100), { slow: 0 })
   const nearby = Object.assign(wild('volt', 100), { x: 2.5, slow: 0 })

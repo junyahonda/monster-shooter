@@ -45,6 +45,10 @@ const ammo = {
   magma: { geometry: shotGeometry, shape: [.24, .22, .28], tail: 1.3, kick: 1.4, speed: 32, spread: [0] },
   storm: { geometry: shardGeometry, shape: [.12, .12, .56], tail: 1.35, kick: .85, speed: 56, spread: [-.045, .045] },
   void: { geometry: dropGeometry, shape: [.20, .20, .32], tail: 1.5, kick: 1.25, speed: 40, spread: [0] },
+  crystal: { geometry: shardGeometry, shape: [.09, .09, .48], tail: .92, kick: .76, speed: 48, spread: [-.048, .048] },
+  coral: { geometry: dropGeometry, shape: [.18, .18, .21], tail: .55, kick: .64, speed: 33, spread: [-.075, 0, .075] },
+  sand: { geometry: shardGeometry, shape: [.21, .15, .37], tail: .64, kick: 1.11, speed: 43, spread: [0] },
+  chrono: { geometry: shardGeometry, shape: [.11, .11, .78], tail: 1.66, kick: 1.14, speed: 57, spread: [0] },
 } as const
 const abilities = {
   pyro: { radius: 10, damage: 35 },
@@ -63,8 +67,12 @@ const abilities = {
   magma: { radius: 12, damage: 44 },
   storm: { radius: 14, damage: 38 },
   void: { radius: 15, damage: 56 },
+  crystal: { radius: 9, damage: 46 },
+  coral: { radius: 10, damage: 32 },
+  sand: { radius: 12, damage: 44 },
+  chrono: { radius: 14, damage: 49 },
 } as const
-const isPiercing = (species: Species) => species === 'cryo' || species === 'solar' || species === 'aether'
+const isPiercing = (species: Species) => species === 'cryo' || species === 'solar' || species === 'aether' || species === 'chrono'
 
 function applyBurn(monster: Wild, duration: number, damagePerSecond: number, venom = false) {
   if (venom) monster.venom = Math.max(monster.venom, duration)
@@ -438,6 +446,12 @@ export class Game {
       }
       if (species === 'aether') applyBurn(m, 3.5, 7 * multiplier)
       if (species === 'venom') m.slow = Math.max(m.slow, 3)
+      if (species === 'crystal') m.root = Math.max(m.root, 2.6)
+      if (species === 'coral' || species === 'sand' || species === 'chrono') {
+        m.slow = Math.max(m.slow, species === 'chrono' ? 6 : species === 'sand' ? 4 : 3)
+      }
+      if (species === 'coral' && distance > .1) this.displace(m, range.x, range.z, 4.5)
+      if (species === 'chrono') m.root = Math.max(m.root, 3)
       if ((species === 'aqua' || species === 'plasma' || species === 'gale' || species === 'umbra' || species === 'steel' || species === 'magma' || species === 'storm' || species === 'void') && distance > .1) {
         const push = species === 'aqua' ? 3 : species === 'gale' ? 6 : species === 'steel' || species === 'storm' ? 4 : species === 'magma' ? 3.5 : -T.MathUtils.clamp(distance - 1.5, 0, 4.5)
         this.displace(m, range.x, range.z, push)
@@ -866,6 +880,8 @@ export class Game {
       if (isPiercing(m.species)) {
         m.accent.position.y = Math.sin(visualTime * 3.6 + m.phase) * .06
         m.accent.rotation.y = visualTime * 1.4 + m.phase
+      } else if (m.species === 'crystal') {
+        m.accent.position.y = Math.sin(visualTime * 3.6 + m.phase) * .07
       } else if (m.species === 'leaf') {
         m.accent.rotation.z = Math.sin(visualTime * 3.2 + m.phase) * .12
       } else if (m.species === 'aqua') {
@@ -1076,8 +1092,11 @@ export class Game {
           if (shot.species === 'venom') { applyBurn(m, 2.2, 6.5 * shot.levelMultiplier, true); m.slow = Math.max(m.slow, 1.2) }
           if (shot.species === 'magma') applyBurn(m, 2.4, 7.5 * shot.levelMultiplier)
           if (shot.species === 'volt' || shot.species === 'storm') m.shock = 4
-          if (shot.species === 'aqua') m.slow = 2.2
-          if (shot.species === 'cryo') m.slow = 1.1
+          if (shot.species === 'aqua') m.slow = Math.max(m.slow, 2.2)
+          if (shot.species === 'cryo') m.slow = Math.max(m.slow, 1.1)
+          if (shot.species === 'coral' || shot.species === 'chrono') {
+            m.slow = Math.max(m.slow, shot.species === 'coral' ? 1.8 : 2.6)
+          }
           if (shot.species === 'umbra') {
             m.slow = Math.max(m.slow, 1.8)
             this.repair(2)
@@ -1093,8 +1112,8 @@ export class Game {
             this.applyReaction(m, reaction, shot.damage, shot.species)
             if (reaction.push && m.hp > 0) this.displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, reaction.push)
           }
-          if (shot.species === 'terra' || shot.species === 'magma') {
-            const radius = shot.species === 'terra' ? 2.8 : 2.6
+          if (shot.species === 'terra' || shot.species === 'magma' || shot.species === 'sand') {
+            const radius = shot.species === 'terra' ? 2.8 : shot.species === 'magma' ? 2.6 : 2.3
             this.burst(point, roster[shot.species].color, radius, .32, true)
             for (const other of [...this.monsters]) {
               if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < radius) {

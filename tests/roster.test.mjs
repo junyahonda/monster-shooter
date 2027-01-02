@@ -9,6 +9,7 @@ import {
   monsterPower,
   nextSlot,
   partySize,
+  roster,
   startingCollection,
   startingParty,
   strongestParty,
@@ -73,9 +74,17 @@ test('base damage stays intact at level one and scales by 20% per additional lev
 })
 
 test('automatic catches get less likely at each higher rarity', () => {
-  for (const species of ['pyro', 'aqua', 'volt', 'leaf', 'cryo', 'venom', 'steel']) assert.equal(autoCatchChance(species), .6)
-  for (const species of ['plasma', 'umbra', 'magma', 'storm']) assert.equal(autoCatchChance(species), .35)
-  for (const species of ['solar', 'aether', 'void']) assert.equal(autoCatchChance(species), .22)
+  for (const species of ['pyro', 'aqua', 'volt', 'leaf', 'cryo', 'venom', 'steel', 'crystal', 'coral']) assert.equal(autoCatchChance(species), .6)
+  for (const species of ['plasma', 'umbra', 'magma', 'storm', 'sand']) assert.equal(autoCatchChance(species), .35)
+  for (const species of ['solar', 'aether', 'void', 'chrono']) assert.equal(autoCatchChance(species), .22)
+})
+
+test('each of the 20 roster species can be caught and retained', () => {
+  const collection = []
+  const species = Object.keys(roster)
+  assert.equal(species.length, 20)
+  for (const id of species) captureMonster(collection, id)
+  assert.deepEqual(new Set(collection.map(entry => entry.species)), new Set(species))
 })
 
 test('automatic cycling waits for the timer, skips vacancies and wraps only with multiple links', () => {

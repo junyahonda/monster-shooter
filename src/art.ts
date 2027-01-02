@@ -712,6 +712,10 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
     magma: ['#b83a2c', '#ff9b54', '#4d2329'],
     storm: ['#4981c4', '#c5ecff', '#274373'],
     void: ['#5b2e8c', '#e5a8ff', '#22143a'],
+    crystal: ['#bb3e8e', '#ffbddd', '#692751'],
+    coral: ['#dc655b', '#a1f2d4', '#763752'],
+    sand: ['#c68c46', '#ffe0a2', '#794a32'],
+    chrono: ['#258788', '#f8d787', '#302958'],
   }
   const [base, light, dark] = palette[species]
 
@@ -732,8 +736,9 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
   group.add(body)
 
   // Torso & belly
-  shape(body, species === 'cryo' || species === 'terra' || species === 'magma' || species === 'steel' ? round : sphere, base, 0, .7, -.13, .57, .62, .52)
-  shape(body, sphere, light, 0, .63, .27, .38, .40, .27)
+  const faceted = species === 'cryo' || species === 'terra' || species === 'magma' || species === 'steel' || species === 'crystal' || species === 'sand'
+  shape(body, faceted ? round : species === 'chrono' ? prism : sphere, base, 0, .7, -.13, .57, species === 'chrono' ? 1.13 : .62, .52)
+  shape(body, species === 'crystal' || species === 'chrono' ? crystal : sphere, light, 0, .63, .27, .38, .40, .27)
 
   // Articulated feet
   const leftFoot = new T.Group()
@@ -825,6 +830,25 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
       for (let i = 0; i < 2; i++) {
         shape(body, crystal, i === 0 ? dark : glowPaint(light, .8), (.76 + i * .18) * sign, 1.05 - i * .26, -.32, .14, .74, .18).rotation.z = (-.68 - i * .42) * sign
       }
+    } else if (species === 'crystal') {
+      shape(head, crystal, light, .47 * sign, .24, -.09, .13, .32, .16).rotation.z = -.65 * sign
+      shape(body, crystal, glowPaint('#ff8ccf', .72), .63 * sign, 1.02, -.07, .17, .43, .18).rotation.z = -.72 * sign
+      shape(body, crystal, dark, .72 * sign, .79, -.12, .14, .29, .18).rotation.z = -1.05 * sign
+    } else if (species === 'coral') {
+      shape(head, prism, base, .48 * sign, .37, -.12, .10, .55, .10).rotation.z = -.50 * sign
+      shape(head, prism, base, .60 * sign, .67, -.12, .085, .31, .085).rotation.z = .22 * sign
+      shape(head, prism, light, .73 * sign, .56, -.12, .078, .33, .078).rotation.z = -1.02 * sign
+      shape(head, sphere, light, .57 * sign, .82, -.12, .067, .078, .065)
+    } else if (species === 'sand') {
+      shape(head, prism, dark, .42 * sign, .36, -.13, .14, .39, .16).rotation.z = -.45 * sign
+      shape(head, cone, light, .52 * sign, .63, -.14, .13, .40, .13).rotation.z = .22 * sign
+      shape(head, cone, light, .43 * sign, -.22, .28, .12, .34, .12).rotation.z = (Math.PI - .55) * sign
+      shape(body, rock, dark, .57 * sign, .94, -.07, .33, .27, .38).rotation.z = -.30 * sign
+      shape(body, rock, light, .59 * sign, 1.04, -.05, .29, .17, .35).rotation.z = -.30 * sign
+    } else if (species === 'chrono') {
+      shape(head, prism, dark, .43 * sign, .25, -.04, .17, .40, .14).rotation.z = -.6 * sign
+      shape(body, crystal, dark, .71 * sign, 1.1, -.39, .28, .67, .17).rotation.z = -.71 * sign
+      shape(body, crystal, glowPaint('#7ef5d8', .65), .91 * sign, .91, -.42, .15, .48, .11).rotation.z = -1.08 * sign
     } else {
       shape(head, round, dark, .38 * sign, .48, -.12, .26, .45, .16).rotation.z = -.58 * sign
     }
@@ -895,6 +919,26 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
     voidRing.rotation.x = .55
     shape(accent, sphere, glowPaint('#ffffff', .95), 0, .62, -.06, .14, .14, .14)
   }
+  if (species === 'crystal') {
+    for (const sign of [-1, 1]) {
+      shape(accent, crystal, glowPaint(light, .75), .28 * sign, .69 + .04 * sign, -.04, .105, .29, .115).rotation.z = -.38 * sign
+    }
+  } else if (species === 'coral') {
+    for (let i = 0; i < 10; i++) {
+      const a = i * Math.PI / 5
+      shape(body, sphere, i % 2 ? light : '#ffa195', Math.sin(a) * .50, .91, Math.cos(a) * .41, .107, .15, .21)
+        .rotation.set(-.43, a, 0, 'YXZ')
+    }
+    shape(accent, sphere, glowPaint(light, .45), 0, .42, .26, .15, .10, .10)
+  } else if (species === 'sand') {
+    shape(accent, crystal, glowPaint('#ffbd52', .7), 0, .28, .34, .115, .17, .08)
+  } else if (species === 'chrono') {
+    for (const sign of [-1, 1]) {
+      const ring = shape(accent, voidRingGeo, glowPaint(sign > 0 ? light : '#7ef5d8', .7), 0, .67, -.04, 1.12, 1.12, 1.12)
+      ring.rotation.set(.55 * sign, .65 * sign, 0)
+      shape(accent, cone, glowPaint('#a5ffe9', .8), 0, .67 + .12 * sign, -.04, .135, .24, .135).rotation.z = sign > 0 ? Math.PI : 0
+    }
+  }
   if (apex) {
     const crown = shape(accent, apexCrownGeo, glowPaint('#ffd878', .9), 0, .78, -.04, 1, 1, 1)
     crown.rotation.x = Math.PI / 2
@@ -908,7 +952,19 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
   const tail = new T.Group()
   tail.position.set(0, .72, -.44)
   body.add(tail)
-  shape(tail, species === 'pyro' ? round : crystal, base, 0, .25, -.34, .3, .37, .53).rotation.x = -.35
+  if (species === 'sand') {
+    const segments = [
+      [.11, -.14, -1.22], [.19, -.33, -1.06], [.31, -.51, -.86],
+      [.47, -.65, -.57], [.65, -.72, -.20],
+    ]
+    for (const [i, [y, z, tilt]] of segments.entries()) {
+      shape(tail, round, i % 2 ? base : dark, 0, y, z,
+        .24 - .022 * i, .23 - .015 * i, .20 - .018 * i).rotation.x = tilt
+    }
+    shape(tail, cone, glowPaint('#ffbd52', .85), 0, .80, -.66, .128, .42, .128).rotation.x = .47
+  } else {
+    shape(tail, species === 'pyro' ? round : crystal, base, 0, .25, -.34, .3, .37, .53).rotation.x = -.35
+  }
   if (species === 'pyro') {
     shape(tail, cone, glowPaint('#ffcf75', .7), 0, .68, -.58, .25, .64, .28).rotation.x = -.31
   }
@@ -918,6 +974,16 @@ export function makeCreature(species: Species, apex = false): CreatureRig {
   if (species === 'volt') {
     shape(tail, box, glowPaint('#fff39e', .5), .12, .55, -.69, .24, .67, .15).rotation.z = -.58
     shape(tail, box, base, -.04, .94, -.71, .33, .53, .15).rotation.z = .85
+  }
+  if (species === 'crystal') {
+    shape(tail, crystal, glowPaint(light, .65), 0, .53, -.74, .22, .37, .24).rotation.x = -.45
+  } else if (species === 'coral') {
+    for (let i = -2; i <= 2; i++) {
+      shape(tail, sphere, i % 2 ? base : light, i * .153, .54 - Math.abs(i) * .065, -.72,
+        .125, .31, .09).rotation.z = -i * .46
+    }
+  } else if (species === 'chrono') {
+    shape(tail, crystal, glowPaint(light, .6), 0, .5, -.75, .13, .30, .19)
   }
 
   return { group, body, head, leftArm, rightArm, leftFoot, rightFoot, tail, accent, statusRing, statusMat }

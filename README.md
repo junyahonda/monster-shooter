@@ -2,7 +2,7 @@
 
 A first-person monster-catching arena set in Wildspark Reserve. Focus on shooting: every defeated wild monster has a chance to join your collection automatically without ever releasing any monster. Pyrokit and Aquafin start at level 1. Your strongest 5 collected monsters automatically fill your active blaster slots, while any additional species stay in your reserve and can climb into the top 5 as duplicate catches level them up (+20% base damage per level gained).
 
-Common monsters have a 60% catch chance, Rare monsters 35%, and Legendary monsters 22%. There are 16 monsters to catch—including Venospore (acid globs), Ferrox (heavy slugs), Magmadon (explosive lava shells), Tempestus (storm bolts), and Voidmaw (singularity orbs)—plus 5 gun types you can switch anytime with **G** or **Right-Click**: Pulse Blaster, Scatter Cannon, Rail Rifle, Gatling Repeater, and Nova Launcher.
+Common monsters have a 60% catch chance, Rare monsters 35%, and Legendary monsters 22%. There are 20 monsters to catch—including Crystalkin (prism needles), Reefling (bubble bursts), Dunefang (dune spikes), and Chronosyn (chrono lances)—plus 5 gun types you can switch anytime with **G** or **Right-Click**: Pulse Blaster, Scatter Cannon, Rail Rifle, Gatling Repeater, and Nova Launcher.
 
 Your active monster cycles through occupied slots every five seconds of play. Pausing stops the timer until play resumes, and manually selecting a slot (`1–5` or scroll) restarts it.
 

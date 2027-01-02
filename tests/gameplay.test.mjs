@@ -383,6 +383,26 @@ test('both sides hit maze cover before reaching targets behind it, even with pie
   assert.equal(game.hurt.mock.callCount(), 0)
 })
 
+test('homing ammo ignores a nearer covered target and steers only toward a visible one', () => {
+  const covered = Object.assign(wild('leaf', 100), { x: 1, z: -2 })
+  const visible = Object.assign(wild('leaf', 100), { x: -1.5, z: -3.5 })
+  const game = gameWith(covered)
+  game.vec = new Vector3()
+  game.walls = [{ x: .85, z: -1.3, w: 1, d: .7, h: 4 }]
+  const fire = () => {
+    const mesh = new Group()
+    mesh.position.y = 1.02
+    const velocity = new Vector3(0, 0, -20)
+    game.shots = [{ mesh, kind: 'ammo', species: 'leaf', hit: new Set(), velocity, life: 1 }]
+    game.updateShots(.05)
+    return velocity
+  }
+
+  assert.deepEqual(fire().toArray(), [0, 0, -20])
+  game.monsters.push(visible)
+  assert.ok(fire().x < 0)
+})
+
 test('wave members including the Apex and Wildspark are displaced from covered spawn positions', t => {
   const game = gameWith()
   game.level = 3

@@ -870,9 +870,10 @@ export class Game {
         let best = shot.species === 'void' ? 6.2 : shot.species === 'umbra' ? 5.5 : 4.4
         for (const m of this.monsters) {
           if (shot.hit.has(m)) continue
-          const dist = this.monsterCenter(m, this.vec).sub(pos)
-          const length = dist.length()
-          if (length < best && dist.dot(shot.velocity) > 0) { nearest = m; best = length }
+          const center = this.monsterCenter(m, this.vec)
+          const length = center.distanceTo(pos)
+          if (length >= best || hitsWall(pos, center, this.walls, terrain) !== null) continue
+          if (center.sub(pos).dot(shot.velocity) > 0) { nearest = m; best = length }
         }
         if (nearest) {
           const speed = shot.velocity.length()

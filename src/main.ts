@@ -395,7 +395,7 @@ function drawHud(forceRadar = false) {
   }
   const rest = game.breakSeconds
   hide(el('wave-break'), !rest)
-  if (rest) set('wave-break', `NEXT WAVE IN ${rest}s`)
+  if (rest) set('wave-break', `NEXT ${game.wave === game.zone.waves.length ? 'ZONE' : 'WAVE'} IN ${rest}s`)
   const remaining = game.cooldowns[game.active]
   set('ability-status', remaining ? `RECHARGING · ${Math.ceil(remaining)}s` : '●  READY')
   fill('ability-fill', 1 - remaining / roster[game.species].cooldown)

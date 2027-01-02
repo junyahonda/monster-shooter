@@ -20,7 +20,9 @@ test('elemental ammo rewards counters, resists mirrors, and leaves unrelated ele
 })
 
 test('a small opening squad ramps into multi-boss expedition encounters covering all species', () => {
-  assert.equal(waves[0].members.length, 3)
+  assert.deepEqual(levels.map(level => level.waves.map(wave => wave.members.length)), [
+    [4, 5], [4, 5], [4, 5], [5, 5], [5, 5], [5, 6], [5, 5], [6, 6], [6, 5], [6, 5],
+  ])
   assert.deepEqual(new Set(waves.flatMap(wave => wave.members)), new Set(Object.keys(roster)))
   const bossWaves = waves.filter(wave => wave.apex)
   assert.equal(bossWaves.length, 5)
@@ -90,6 +92,7 @@ test('every wild attack has a windup and recovery, with different melee ranges a
 test('endless cycles the arena themes, grows waves and rarity, and picks exactly one periodic apex', () => {
   const opening = getEndlessZone(1)
   const later = getEndlessZone(levels.length + 1)
+  assert.ok(opening.waves.every(wave => wave.members.length === 4))
   assert.deepEqual(Array.from({ length: levels.length }, (_, i) => getEndlessZone(i + 1).palette), levels.map(level => level.palette))
   assert.equal(later.palette, opening.palette)
   assert.ok(later.pace > opening.pace)
@@ -111,7 +114,7 @@ test('endless cycles the arena themes, grows waves and rarity, and picks exactly
 test('endless falls back to the first arena for invalid levels and bounds late-stage waves and firing intervals', () => {
   for (const level of [0, -1, 1.5, NaN, Infinity]) assert.deepEqual(getEndlessZone(level), getEndlessZone(1))
   const late = getEndlessZone(10_000)
-  assert.ok(late.waves.every(wave => wave.members.length === 8))
+  assert.ok(late.waves.every(wave => wave.members.length === 9))
   assert.equal(late.pace, getEndlessZone(20_000).pace)
   assert.equal(fireInterval(1), 1)
   assert.equal(fireInterval(10), .64)

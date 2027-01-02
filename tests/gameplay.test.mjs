@@ -19,6 +19,7 @@ function gameWith(...monsters) {
   const game = Object.assign(Object.create(Game.prototype), {
     collection, party: strongestParty(collection), gunType: 'pulse', active: 0, running: true, monsters, shots: [],
     time: 0, level: 1, levelComplete: false, result: null, wave: 1, inWave: 0, score: 0, caught: 0, hp: 100, firing: false, walls: [],
+    dashStarted: -Infinity,
     cooldowns: [0, 0, 0, 0, 0], keys: new Set(), sound() {}, burst() {}, message() {}, tintGun() {}, removeWild() {},
   })
   return game
@@ -30,7 +31,104 @@ function addSpecies(game, species, levels = 1) {
   return result
 }
 
-function wild(species, hp) { return { species, hp, x: 0, z: 0, group: new Group() } }
+function wild(species, hp) { return { species, hp, x: 0, z: 0, group: new Group(), slow: 0, root: 0, burn: 0, shock: 0, venom: 0 } }
+
+test('dash uses swept movement, blocks damage briefly, and respects its cooldown', t => {
+  const game = gameWith()
+  game.camera = new PerspectiveCamera()
+  game.yaw = game.pitch = game.lift = game.jumpSpeed = game.walkBob = 0
+  game.feedback = t.mock.fn()
+  game.sound = t.mock.fn()
+  game.walls = [{ x: 0, z: -3, w: 8, d: 1, h: 4 }]
+  game.dash()
+  game.time = .2
+  game.hurt(10)
+  assert.equal(game.hp, 100)
+  for (const time of [.05, .1, .15, .2, .25]) {
+    game.time = time
+    game.move(.05)
+  }
+  assert.ok(game.camera.position.z > -1.9 && game.camera.position.z < -1.89)
+  assert.ok(game.camera.fov > 63)
+  game.hurt(10)
+  assert.equal(game.hp, 90)
+  game.dash()
+  assert.equal(game.sound.mock.callCount(), 1)
+  game.time = 2.2
+  game.move(.05)
+  assert.equal(game.camera.fov, 63)
+  game.dash()
+  assert.equal(game.sound.mock.callCount(), 2)
+})
+
+test('the radar reports full maze bounds, player orientation, and dynamic markers', () => {
+  const game = gameWith()
+  game.level = 5
+  game.camera = new PerspectiveCamera()
+  game.camera.position.set(1, 2, 3)
+  game.yaw = .5
+  assert.deepEqual(game.radarSnapshot(), {
+    limit: game.zone.arenaLimit, walls: [], player: { x: 1, z: 3, yaw: .5 }, monsters: [], spark: null,
+  })
+  game.walls = buildWalls(game.zone.layout, game.zone.arenaLimit)
+  assert.ok(game.walls.length)
+  game.monsters = [
+    { x: 2, z: -3, shiny: false, apex: false },
+    { x: 4, z: -3, shiny: true, apex: false },
+    { x: 6, z: -3, shiny: false, apex: true },
+  ]
+  game.spark = new Group()
+  game.spark.position.set(7, 1, -8)
+  const snapshot = game.radarSnapshot()
+  assert.equal(snapshot.walls, game.walls)
+  assert.deepEqual(snapshot.monsters, game.monsters)
+  assert.deepEqual(snapshot.spark, { x: 7, z: -8 })
+})
+
+test('a direct shot against the upper region deals 1.5 times the corresponding body hit', t => {
+  const target = Object.assign(wild('leaf', 100), { z: -3 })
+  const game = gameWith(target)
+  game.vec = new Vector3()
+  game.damage = t.mock.fn()
+  for (const height of [1.02, 1.45]) {
+    const mesh = new Group()
+    mesh.position.y = height
+    game.shots.push({ mesh, kind: 'ammo', species: 'pyro', hit: new Set(), velocity: new Vector3(0, 0, -80),
+      life: 1, damage: 10, levelMultiplier: 1 })
+    game.updateShots(.05)
+  }
+  const [body, head] = game.damage.mock.calls.map(call => call.arguments)
+  assert.equal(body[3], false)
+  assert.equal(head[3], true)
+  assert.equal(head[1], body[1] * 1.5)
+})
+
+test('Vaporize consumes a prior burn, damages and pushes exposed targets, and skips targets behind walls', t => {
+  const primary = Object.assign(wild('leaf', 100), { z: -4, burn: 1 })
+  const exposed = Object.assign(wild('leaf', 100), { x: -2, z: -4 })
+  const covered = Object.assign(wild('leaf', 100), { x: 3, z: -4 })
+  const game = gameWith(primary, exposed, covered)
+  game.vec = new Vector3()
+  game.damage = t.mock.fn()
+  game.sound = t.mock.fn()
+  game.walls = [{ x: 1.8, z: -4, w: 1, d: 2, h: 4 }]
+  const fire = () => {
+    const mesh = new Group()
+    mesh.position.y = 1.02
+    game.shots.push({ mesh, kind: 'ammo', species: 'aqua', hit: new Set(), velocity: new Vector3(0, 0, -90),
+      life: 1, damage: 10, levelMultiplier: 1 })
+    game.updateShots(.05)
+  }
+  fire()
+  assert.deepEqual(game.damage.mock.calls.map(call => call.arguments[0]), [primary, primary, exposed])
+  assert.equal(primary.burn, 0)
+  assert.ok(exposed.x < -2)
+  assert.equal(covered.x, 3)
+  assert.match(game.reactionNotice.text, /VAPORIZE/)
+  assert.equal(game.sound.mock.callCount(), 1)
+  fire()
+  assert.equal(game.sound.mock.callCount(), 1)
+})
 
 test('a fifth defeat boosts score and arms Overdrive for the next shot', t => {
   t.mock.method(Math, 'random', () => 1)

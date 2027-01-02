@@ -1,5 +1,6 @@
 import { Sfx } from './audio'
 import { Game } from './game'
+import { dashCooldown } from './combat'
 import { fireInterval, levelRepair, levels, suitIntegrity } from './encounters'
 import type { GameMode } from './encounters'
 import { guns } from './guns'
@@ -55,14 +56,18 @@ app.innerHTML = `
         <div id="streak-badge" hidden><strong id="streak-label"></strong><div class="streak-track" aria-hidden="true"><i id="streak-fill"></i></div></div>
       </div>
       <div class="wave"><span>LEVEL</span><strong id="level"></strong><small id="wave"></small><div id="wave-progress" class="wave-progress"></div><small id="wave-break" hidden></small></div>
-      <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button class="sound-toggle" id="hud-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M" title="Toggle sound (M)">SFX</button><button id="pause" aria-label="Pause" title="Pause (Esc or P)">Ⅱ</button></div>
+      <div class="hud-field">
+        <div class="stats"><div><span>SCORE</span><strong id="score">0000</strong></div><div><span>CAUGHT</span><strong id="caught">00</strong></div><button class="sound-toggle" id="hud-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M" title="Toggle sound (M)">SFX</button><button id="pause" aria-label="Pause" title="Pause (Esc or P)">Ⅱ</button></div>
+        <div class="radar"><span>RADAR</span><canvas id="radar" width="192" height="192" role="img" aria-label="Arena radar: red dots are wild monsters, gold diamonds are shiny monsters, purple triangles are Apex monsters, and cyan rings are Wildspark orbs"></canvas></div>
+      </div>
     </header>
     <div id="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b><svg id="hit-marker" viewBox="0 0 40 40"><path d="m8 8 6 6m12 12 6 6m0-24-6 6M14 26l-6 6"/></svg></div>
     <div id="hurt" aria-hidden="true"></div>
     <div id="toast" role="status"></div>
+    <div id="reaction-notice" role="status" hidden></div>
     <div id="catch-notice" role="status" hidden></div>
     <footer class="hud-bottom">
-      <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp"></strong></div><div class="health-track"><i id="health-fill"></i></div><small class="capture-label">AUTO-CATCH ON DEFEAT</small></div></div>
+      <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp"></strong></div><div class="health-track"><i id="health-fill"></i></div><small class="capture-label">AUTO-CATCH ON DEFEAT</small><div class="dash"><kbd>Shift</kbd><span id="dash-status">DASH READY</span><div class="dash-track" aria-hidden="true"><i id="dash-fill"></i></div></div></div></div>
       <div class="party">
         <div class="party-line">
           <span>◈ &nbsp; STRONGEST 5 ACTIVE</span>
@@ -71,7 +76,7 @@ app.innerHTML = `
         </div>
         <div id="slots" class="slots"></div>
         <div class="cycle"><span>AUTO-CYCLE</span><div class="cycle-track" aria-hidden="true"><i id="cycle-fill"></i></div></div>
-        <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>LMB</kbd> Fire</span><span><kbd>G</kbd> / <kbd>RMB</kbd> Gun</span><span><kbd>1–5</kbd> / <kbd>Scroll</kbd> Monster</span><span><kbd>Q</kbd> Ability</span></div>
+        <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Dash</span><span><kbd>LMB</kbd> Fire</span><span><kbd>G</kbd> / <kbd>RMB</kbd> Gun</span><span><kbd>1–5</kbd> / <kbd>Scroll</kbd> Monster</span><span><kbd>Q</kbd> Ability</span></div>
       </div>
       <div class="ability" id="ability"><div class="ability-symbol" id="ability-icon"></div><div><span class="ability-label"><kbd>Q</kbd> <span id="ability-slot">SLOT 1</span> ABILITY</span><strong id="ability-name"></strong><div class="ability-status" id="ability-status"></div><div class="ability-track"><i id="ability-fill"></i></div></div></div>
     </footer>
@@ -96,7 +101,7 @@ app.innerHTML = `
       </div>
       <aside class="field-card" aria-label="Field guide">
         <div class="field-header"><span>FIELD GUIDE</span><b>3 STEPS</b></div>
-        <div class="brief"><div>${target}</div><section><strong>Read the wild</strong><p>Match ammo to weaknesses. Move when an attack warning appears.</p></section></div>
+        <div class="brief"><div>${target}</div><section><strong>Read the wild</strong><p>Aim high for critical hits. Press <kbd>Shift</kbd> to dash when an attack warning appears.</p></section></div>
         <div class="brief"><div>${capture}</div><section><strong>Keep every catch</strong><p>Defeated monsters join your collection automatically without releasing any. Your strongest 5 stay active; duplicates level them up.</p></section></div>
         <div class="brief"><div>${icon('m12 2-9 12h8l1 8 9-12h-8l-1-8Z', 19)}</div><section><strong>Guns &amp; crew</strong><p>Press <kbd>G</kbd> or right-click to swap between 5 gun types. Monsters auto-cycle; <kbd>1–5</kbd> or scroll switches early and <kbd>Q</kbd> fires abilities.</p></section></div>
         <section class="field-settings" aria-label="Audio and controls">
@@ -139,7 +144,11 @@ let dragMoved = false
 let mouseFiring = false
 let toastTimer = 0
 let hitTimer = 0
+let critTimer = 0
 let damageTimer = 0
+const radar = el<HTMLCanvasElement>('radar')
+const radarContext = radar.getContext('2d')
+let nextRadarDraw = 0
 
 function drawSettings() {
   volume.value = String(Math.round(settings.volume * 100))
@@ -210,7 +219,63 @@ function toast(text: string) {
   toastTimer = window.setTimeout(() => el('toast').classList.remove('show'), 2300)
 }
 
-function drawHud() {
+function drawRadar(force: boolean) {
+  const ctx = radarContext
+  const now = performance.now()
+  if (!ctx || (!force && now < nextRadarDraw)) return
+  nextRadarDraw = now + 80
+  const { limit, walls, player, monsters, spark } = game.radarSnapshot()
+  const size = radar.width, margin = 8
+  const span = size - margin * 2
+  const scale = span / (2 * limit)
+  const at = (coordinate: number) => size / 2 + coordinate * scale
+  ctx.clearRect(0, 0, size, size)
+  ctx.strokeStyle = '#add7d173'
+  ctx.lineWidth = 1.5
+  ctx.strokeRect(margin, margin, span, span)
+  ctx.fillStyle = '#adcfc29c'
+  for (const { x, z, w, d } of walls) {
+    ctx.fillRect(at(x - w / 2), at(z - d / 2), w * scale, d * scale)
+  }
+  for (const { x, z, apex, shiny } of monsters) {
+    if (apex || shiny) continue
+    ctx.fillStyle = '#ff8779'
+    ctx.beginPath()
+    ctx.arc(at(x), at(z), 2.8, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  for (const { x, z, apex, shiny } of monsters) {
+    if (!apex && !shiny) continue
+    const px = at(x), pz = at(z)
+    ctx.fillStyle = apex ? '#dbb2ff' : '#ffd274'
+    ctx.beginPath()
+    ctx.moveTo(px, pz - 6)
+    ctx.lineTo(px + 5, pz + (apex ? 4 : 0))
+    if (!apex) ctx.lineTo(px, pz + 6)
+    ctx.lineTo(px - 5, pz + (apex ? 4 : 0))
+    ctx.fill()
+  }
+  if (spark) {
+    ctx.strokeStyle = '#63ffec'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.arc(at(spark.x), at(spark.z), 5, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  const px = at(player.x), pz = at(player.z), heading = -Math.PI / 2 - player.yaw
+  ctx.fillStyle = '#b4fff67d'
+  ctx.beginPath()
+  ctx.moveTo(px, pz)
+  ctx.arc(px, pz, 16, heading - .43, heading + .43)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = '#effffa'
+  ctx.beginPath()
+  ctx.arc(px, pz, 3.6, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+function drawHud(forceRadar = false) {
   if (!game.running) return
   saveRunProgress()
   if (game.levelComplete) {
@@ -287,6 +352,17 @@ function drawHud() {
   const remaining = game.cooldowns[game.active]
   set('ability-status', remaining ? `RECHARGING · ${Math.ceil(remaining)}s` : '●  READY')
   el('ability-fill').style.width = 100 * (1 - remaining / roster[game.species].cooldown) + '%'
+  const dash = game.dashRemaining
+  set('dash-status', dash > 0 ? `DASH ${(Math.ceil(dash * 10) / 10).toFixed(1)}s` : 'DASH READY')
+  el('dash-fill').style.width = 100 * (1 - dash / dashCooldown) + '%'
+  const reaction = game.reactionNotice
+  const reactionNotice = el('reaction-notice')
+  reactionNotice.hidden = !reaction || reaction.until <= game.time
+  if (reaction && !reactionNotice.hidden) {
+    set('reaction-notice', reaction.text)
+    reactionNotice.style.color = reaction.color
+  }
+  drawRadar(forceRadar)
 }
 
 function clearPointer() {
@@ -313,8 +389,9 @@ function pause(mode: 'paused' | 'level' | 'end', announce = true) {
     if (announce) audio.play('pause')
   }
   clearTimeout(toastTimer)
+  clearTimeout(critTimer)
   el('toast').classList.remove('show')
-  el('crosshair').classList.remove('hit', 'defeat')
+  el('crosshair').classList.remove('hit', 'defeat', 'crit')
   el('hurt').classList.remove('flash')
   hud.hidden = true
   screen.hidden = false
@@ -341,9 +418,14 @@ function pause(mode: 'paused' | 'level' | 'end', announce = true) {
   if (document.hasFocus()) deploy.focus({ preventScroll: true })
 }
 
-function feedback(kind: 'hit' | 'defeat' | 'hurt' | 'end') {
+function feedback(kind: 'hit' | 'crit' | 'defeat' | 'hurt' | 'end') {
   if (kind === 'end') { pause('end'); return }
-  if (kind === 'hit' || kind === 'defeat') {
+  if (kind === 'crit') {
+    const crosshair = el('crosshair')
+    crosshair.classList.add('crit')
+    clearTimeout(critTimer)
+    critTimer = window.setTimeout(() => crosshair.classList.remove('crit'), 190)
+  } else if (kind === 'hit' || kind === 'defeat') {
     const crosshair = el('crosshair')
     crosshair.classList.add('hit')
     if (kind === 'defeat') crosshair.classList.add('defeat')
@@ -381,7 +463,7 @@ if (game!) {
     screen.hidden = true
     hud.hidden = false
     deploy.disabled = false
-    drawHud()
+    drawHud(true)
     const attempt = lockAttempt
     void unlock.then(() => { if (game.running && attempt === lockAttempt) audio.play('resume') })
     if (mode === 'drag') toast('Mouse lock unavailable · drag to aim, tap to fire')
@@ -506,11 +588,12 @@ if (game!) {
     if (!game.playing) return
     if ((code === 'Space' || code === 'Enter') && event.target instanceof Element &&
       event.target.closest('button, input, [role="button"], [role="slider"]')) return
-    if (!/^(Key[WASDQFG]|Space|Arrow(Up|Down|Left|Right)|Digit[1-5])$/.test(code)) return
+    if (!/^(Key[WASDQFG]|Space|Shift(Left|Right)|Arrow(Up|Down|Left|Right)|Digit[1-5])$/.test(code)) return
     event.preventDefault()
     if (event.repeat) return
     game.keys.add(code)
     if (code === 'Space') game.jump()
+    else if (code === 'ShiftLeft' || code === 'ShiftRight') game.dash()
     else if (code === 'KeyQ') game.ability()
     else if (code === 'KeyG') switchGun()
     else if (code === 'KeyF') { updateFiring(); game.fire() }

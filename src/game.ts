@@ -1,11 +1,13 @@
 import * as T from 'three'
 import { ammoHitRadiusSquared, piercingLaunch, targetDepth } from './aim'
-import { height, makeArena, makeCreature, makeGun } from './art'
+import { makeArena, makeCreature, makeGun } from './art'
 import { elementalMultiplier, fireInterval, getEndlessZone, levelRepair, levels, suitIntegrity, wildAttacks, wildMaxHp } from './encounters'
 import type { GameMode } from './encounters'
 import type { ArenaHandle } from './art'
 import { guns, gunSpread, nextGun } from './guns'
 import type { GunType } from './guns'
+import { buildWalls, findClearSpot, hitsWall, moveCircleWalls, pathBlocked, steerAroundWalls, terrainHeight } from './maps'
+import type { WallBox } from './maps'
 import { autoCatchChance, autoCycleSeconds, autoCycleSlot, captureMonster, levelDamageMultiplier, nextSlot, partySize, rarityLabel, roster, startingCollection, strongestParty } from './roster'
 import type { Sound } from './audio'
 import type { Rarity, Species } from './roster'
@@ -56,12 +58,6 @@ const abilities = {
 } as const
 const isPiercing = (species: Species) => species === 'cryo' || species === 'solar' || species === 'aether'
 
-function displace(m: Wild, x: number, z: number, amount: number) {
-  const dx = m.x - x, dz = m.z - z, distance = Math.hypot(dx, dz)
-  if (distance <= .1) return
-  m.x = T.MathUtils.clamp(m.x + amount * dx / distance, -limit, limit)
-  m.z = T.MathUtils.clamp(m.z + amount * dz / distance, -limit, limit)
-}
 function applyBurn(monster: Wild, duration: number, damagePerSecond: number) {
   if (monster.burn > 0 && damagePerSecond < monster.burnDamage) return
   monster.burn = damagePerSecond === monster.burnDamage ? Math.max(monster.burn, duration) : duration
@@ -69,7 +65,8 @@ function applyBurn(monster: Wild, duration: number, damagePerSecond: number) {
 }
 
 const ammoLife = 1.3
-const limit = 33
+const playerRadius = .6
+const wildRadius = (apex: boolean) => apex ? 1.12 : .75
 const warningMaterial = new T.MeshBasicMaterial({ color: '#ffb047', transparent: true, depthWrite: false, toneMapped: false })
 const shinyMaterial = new T.MeshBasicMaterial({ color: '#ffd66a', toneMapped: false })
 const sparkCoreMaterial = new T.MeshBasicMaterial({ color: '#c9fffa', toneMapped: false })
@@ -93,7 +90,7 @@ type Burst = { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; age: number;
 type DamageNumber = { node: HTMLDivElement; target: Wild; element: Species; amount: number; position: T.Vector3; age: number; offset: number }
 
 export class Game {
-  readonly camera = new T.PerspectiveCamera(63, 1, .05, 170)
+  readonly camera = new T.PerspectiveCamera(63, 1, .05, 325)
   readonly renderer: T.WebGLRenderer
   readonly scene = new T.Scene()
   readonly gun = makeGun()
@@ -134,6 +131,7 @@ export class Game {
   private jumpSpeed = 0
   private last = 0
   private arena: ArenaHandle
+  private walls: readonly WallBox[] = []
   private monsters: Wild[] = []
   private shots: Shot[] = []
   private bursts: Burst[] = []
@@ -237,10 +235,24 @@ export class Game {
     this.nextFire = this.lastSwitch = this.time
     this.wave = 1
     this.pitch = -.077
-    this.camera.position.set(0, 2.04, 7.5)
+    const { palette, terrain, layout, arenaLimit } = this.zone
+    this.walls = buildWalls(layout, arenaLimit)
+    this.camera.position.set(0, this.groundHeight(0, 0) + 2.04, 0)
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
-    this.arena.setPalette(this.zone.palette)
+    this.arena.setZone(palette, terrain, this.walls, arenaLimit)
     this.spawnWave()
+  }
+
+  private groundHeight(x: number, z: number) {
+    return terrainHeight(this.zone.terrain, x, z)
+  }
+
+  private displace(m: Wild, x: number, z: number, amount: number) {
+    const dx = m.x - x, dz = m.z - z, distance = Math.hypot(dx, dz)
+    if (distance <= .1) return
+    const position = moveCircleWalls(m.x, m.z, amount * dx / distance, amount * dz / distance, wildRadius(m.apex), this.walls, this.zone.arenaLimit)
+    m.x = position.x
+    m.z = position.z
   }
 
   slot(index: number) {
@@ -306,6 +318,11 @@ export class Game {
       return
     }
     const muzzle = this.gun.muzzle.getWorldPosition(new T.Vector3())
+    const muzzleHit = hitsWall(this.camera.position, muzzle, this.walls, this.zone.terrain)
+    if (muzzleHit !== null) {
+      this.burst(muzzle.lerp(this.camera.position, 1 - muzzleHit), def.color, .38, .2)
+      return
+    }
     let depth = shotSpeed * ammoLife
     for (const m of this.monsters) {
       depth = targetDepth(ray, this.monsterCenter(m, this.vec), depth, ammoHitRadiusSquared * m.group.scale.x ** 2)
@@ -326,7 +343,7 @@ export class Game {
     const { radius, damage } = abilities[species]
     const multiplier = levelDamageMultiplier(this.party[this.active]?.level ?? 1)
     const range = this.camera.position.clone()
-    range.y = height(range.x, range.z) + .21
+    range.y = this.groundHeight(range.x, range.z) + .21
     this.burst(range, def.color, radius, .65, true)
     if (species === 'aqua' || species === 'umbra' || species === 'steel') {
       const restored = this.repair(species === 'aqua' ? 28 : species === 'steel' ? 24 : 12)
@@ -349,7 +366,7 @@ export class Game {
       if (species === 'venom') m.slow = Math.max(m.slow, 3)
       if ((species === 'aqua' || species === 'plasma' || species === 'gale' || species === 'umbra' || species === 'steel' || species === 'magma' || species === 'storm' || species === 'void') && distance > .1) {
         const push = species === 'aqua' ? 3 : species === 'gale' ? 6 : species === 'steel' || species === 'storm' ? 4 : species === 'magma' ? 3.5 : -T.MathUtils.clamp(distance - 1.5, 0, 4.5)
-        displace(m, range.x, range.z, push)
+        this.displace(m, range.x, range.z, push)
         m.slow = Math.max(m.slow, 3)
       }
       this.damage(m, damage * multiplier, species)
@@ -408,7 +425,8 @@ export class Game {
   private spawnWave() {
     this.clearSpark()
     this.sparkAt = this.time + 2.5
-    const { members, apex } = this.zone.waves[this.wave - 1]
+    const { arenaLimit: limit, formation, waves } = this.zone
+    const { members, apex } = waves[this.wave - 1]
     const player = this.camera.position
     const centerX = T.MathUtils.clamp(player.x - Math.sin(this.yaw) * 11, -limit + 9, limit - 9)
     const centerZ = T.MathUtils.clamp(player.z - Math.cos(this.yaw) * 11, -limit + 9, limit - 9)
@@ -419,11 +437,13 @@ export class Game {
     const z = nearCenter ? player.z + Math.cos(angle) * 12 : centerZ
     members.forEach((species, i) => {
       const offset = i - (members.length - 1) / 2
-      const side = offset * (this.zone.formation === 'flanks' ? 5.2 : 3.8)
-      const depth = this.zone.formation === 'wedge' ? Math.abs(offset) * 2
-        : this.zone.formation === 'flanks' ? -Math.abs(offset) * 1.5 : 0
-      this.spawn(species, T.MathUtils.clamp(x - Math.cos(angle) * side + Math.sin(angle) * depth, -limit, limit),
-        T.MathUtils.clamp(z + Math.sin(angle) * side + Math.cos(angle) * depth, -limit, limit), i, species === apex)
+      const side = offset * (formation === 'flanks' ? 5.2 : 3.8)
+      const depth = formation === 'wedge' ? Math.abs(offset) * 2
+        : formation === 'flanks' ? -Math.abs(offset) * 1.5 : 0
+      const boss = species === apex
+      const spot = findClearSpot(x - Math.cos(angle) * side + Math.sin(angle) * depth,
+        z + Math.sin(angle) * side + Math.cos(angle) * depth, wildRadius(boss), this.walls, limit)
+      this.spawn(species, spot.x, spot.z, i, boss)
     })
     this.nextWindup = this.time + 1.6
   }
@@ -444,19 +464,19 @@ export class Game {
       const ring = new T.Mesh(ringGeometry, sparkRingMaterial)
       ring.scale.setScalar(.75)
       group.add(core, ring)
-      const x = T.MathUtils.clamp(player.x - Math.sin(this.yaw) * 7, -limit, limit)
-      const z = T.MathUtils.clamp(player.z - Math.cos(this.yaw) * 7, -limit, limit)
-      group.position.set(x, 0, z)
-      if (Math.hypot(x - player.x, z - player.z) < 4) {
-        group.position.set(player.x * .8, 0, player.z * .8)
+      const limit = this.zone.arenaLimit
+      let spot = findClearSpot(player.x - Math.sin(this.yaw) * 7, player.z - Math.cos(this.yaw) * 7, sparkRadius, this.walls, limit)
+      if (Math.hypot(spot.x - player.x, spot.z - player.z) < 4) {
+        spot = findClearSpot(player.x * .8, player.z * .8, sparkRadius, this.walls, limit)
       }
+      group.position.set(spot.x, 0, spot.z)
       this.scene.add(group)
       this.spark = group
       this.message('Wildspark Orb · shoot or walk into it')
     }
     if (!this.spark) return
     const { x, z } = this.spark.position
-    this.spark.position.y = height(x, z) + 1.5 + Math.sin(this.time * 3.5) * .2
+    this.spark.position.y = this.groundHeight(x, z) + 1.5 + Math.sin(this.time * 3.5) * .2
     this.spark.rotation.set(.65, this.time * 2.5, this.time)
     if (this.vec.copy(player).addScaledVector(worldUp, -.64).distanceToSquared(this.spark.position) < 1.2 ** 2) this.popSpark()
   }
@@ -483,10 +503,10 @@ export class Game {
         this.message(`Wildspark Rapid Fire · ${boon.duration}s`)
         break
       case 'shockwave':
-        this.burst(position.clone().setY(height(position.x, position.z) + .21), '#72ffdf', boon.radius, .65, true)
+        this.burst(position.clone().setY(this.groundHeight(position.x, position.z) + .21), '#72ffdf', boon.radius, .65, true)
         for (const m of [...this.monsters]) {
           if (Math.hypot(m.x - position.x, m.z - position.z) > boon.radius) continue
-          displace(m, position.x, position.z, boon.push)
+          this.displace(m, position.x, position.z, boon.push)
           this.damage(m, boon.damage)
         }
         this.message('Wildspark Shockwave · nearby monsters blasted back')
@@ -505,7 +525,7 @@ export class Game {
       visual.group.add(aura)
     }
     if (apex) visual.group.scale.setScalar(1.5)
-    visual.group.position.set(x, height(x, z), z)
+    visual.group.position.set(x, this.groundHeight(x, z), z)
     this.scene.add(visual.group)
     const warning = new T.Mesh(ringGeometry, warningMaterial)
     warning.rotation.x = -Math.PI / 2
@@ -652,8 +672,11 @@ export class Game {
     const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
     const speed = 6.4 * dt / (Math.hypot(forward, side) || 1)
     const camera = this.camera
-    camera.position.x = T.MathUtils.clamp(camera.position.x + (side * Math.cos(this.yaw) - forward * Math.sin(this.yaw)) * speed, -limit, limit)
-    camera.position.z = T.MathUtils.clamp(camera.position.z + (-side * Math.sin(this.yaw) - forward * Math.cos(this.yaw)) * speed, -limit, limit)
+    const position = moveCircleWalls(camera.position.x, camera.position.z,
+      (side * Math.cos(this.yaw) - forward * Math.sin(this.yaw)) * speed,
+      (-side * Math.sin(this.yaw) - forward * Math.cos(this.yaw)) * speed, playerRadius, this.walls, this.zone.arenaLimit)
+    camera.position.x = position.x
+    camera.position.z = position.z
     if (this.lift > 0 || this.jumpSpeed > 0) {
       this.lift = Math.max(0, this.lift + this.jumpSpeed * dt)
       this.jumpSpeed -= 18 * dt
@@ -661,7 +684,7 @@ export class Game {
     }
     const moving = Boolean(side || forward)
     this.walkBob += ((moving ? 1 : 0) - this.walkBob) * Math.min(1, dt * 10)
-    camera.position.y = height(camera.position.x, camera.position.z) + 2.04 + this.lift + Math.sin(this.time * 12) * .038 * this.walkBob
+    camera.position.y = this.groundHeight(camera.position.x, camera.position.z) + 2.04 + this.lift + Math.sin(this.time * 12) * .038 * this.walkBob
     camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
   }
 
@@ -697,7 +720,7 @@ export class Game {
 
       const hopWave = Math.abs(Math.sin(visualTime * (weak ? 3.2 : 4.4) + m.phase))
       const hopHeight = m.root > 0 ? .015 : hopWave * (weak ? .11 : .18)
-      const groundY = height(m.x, m.z)
+      const groundY = this.groundHeight(m.x, m.z)
       m.group.position.set(m.x, groundY + hopHeight, m.z)
 
       // Attack telegraph wind-up synced with encounter windup
@@ -775,6 +798,9 @@ export class Game {
       }
       return
     }
+    const { arenaLimit, terrain, pace } = this.zone
+    const player = this.camera.position
+    const blocked = m.aggro && pathBlocked(m, player, 0, this.walls)
     if (m.windup) {
       m.windup = Math.max(0, m.windup - dt)
       if (m.windup) return
@@ -782,9 +808,9 @@ export class Game {
       m.lunge = attack.kind === 'melee' ? 1 : .85
       if (attack.kind === 'melee') {
         const reach = m.apex ? attack.range * 1.15 : attack.range
-        if (distance < reach && this.lift < .8) this.hurt(attack.damage)
+        if (distance < reach && this.lift < .8 && !blocked) this.hurt(attack.damage)
         if (m.apex) {
-          const pos = new T.Vector3(m.x, height(m.x, m.z) + 1.4, m.z)
+          const pos = new T.Vector3(m.x, terrainHeight(terrain, m.x, m.z) + 1.4, m.z)
           const direction = m.aim.clone().sub(pos).normalize()
           for (const offset of [-.45, -.15, .15, .45]) {
             const velocity = direction.clone().applyAxisAngle(worldUp, offset).multiplyScalar(11)
@@ -792,7 +818,7 @@ export class Game {
           }
         }
       } else {
-        const pos = new T.Vector3(m.x, height(m.x, m.z) + (m.apex ? 1.8 : 1.34), m.z)
+        const pos = new T.Vector3(m.x, terrainHeight(terrain, m.x, m.z) + (m.apex ? 1.8 : 1.34), m.z)
         const direction = m.aim.clone().sub(pos).normalize()
         const spread = m.apex
           ? (m.species === 'void' ? [-.42, -.21, 0, .21, .42] : m.species === 'aether' ? [-.30, -.10, .10, .30] : m.species === 'storm' ? [-.22, 0, .22] : [-.28, 0, .28])
@@ -806,30 +832,37 @@ export class Game {
       return
     }
     m.attack -= dt
-    if (m.aggro && m.attack <= 0 && distance < attack.range && this.time >= this.nextWindup) {
+    if (m.aggro && !blocked && m.attack <= 0 && distance < attack.range && this.time >= this.nextWindup) {
       m.windup = m.apex ? 1.3 : attack.windup
       m.aim.copy(this.camera.position).y -= .48
       this.nextWindup = this.time + .58
       return
     }
     const t = this.time * .8 + m.phase
-    const radial = !m.aggro ? 0 : attack.kind === 'melee' ? Number(distance > attack.range * .8)
+    const radius = wildRadius(m.apex)
+    const routing = m.aggro && (blocked || (distance > 5.5 && pathBlocked(m, player, radius, this.walls)))
+    const target = routing ? steerAroundWalls(m, player, radius, this.walls, arenaLimit) : player
+    const tx = routing ? target.x - m.x : dx, tz = routing ? target.z - m.z : dz
+    const radial = !m.aggro ? 0 : routing ? 1 : attack.kind === 'melee' ? Number(distance > attack.range * .8)
       : distance > 9 ? 1 : distance < 5.5 ? -.72 : 0
-    const strafe = m.aggro && attack.kind === 'ranged' ? Math.sin(t) * .55 : 0
-    const speed = (m.slow ? .43 : 1) * (m.hp < m.maxHp * .37 ? .63 : 1) * attack.pace * this.zone.pace * dt
-    const length = distance || 1
-    let vx = (dx * radial - dz * strafe) / length
-    let vz = (dz * radial + dx * strafe) / length
+    const strafe = !routing && m.aggro && attack.kind === 'ranged' ? Math.sin(t) * .55 : 0
+    const speed = (m.slow ? .43 : 1) * (m.hp < m.maxHp * .37 ? .63 : 1) * attack.pace * pace * dt
+    const length = Math.max(Math.hypot(tx, tz), speed, .001)
+    let vx = (tx * radial - tz * strafe) / length
+    let vz = (tz * radial + tx * strafe) / length
     for (const other of this.monsters) {
       if (other === m) continue
       const x = m.x - other.x, z = m.z - other.z, gap = Math.hypot(x, z)
-      if (gap > 0 && gap < 2.3) { vx += x / gap * (1 - gap / 2.3); vz += z / gap * (1 - gap / 2.3) }
+      const separation = (1 - gap / 2.3) * (routing ? .35 : 1)
+      if (gap > 0 && gap < 2.3) { vx += x / gap * separation; vz += z / gap * separation }
     }
-    m.x = T.MathUtils.clamp(m.x + vx * speed, -limit, limit)
-    m.z = T.MathUtils.clamp(m.z + vz * speed, -limit, limit)
+    const position = moveCircleWalls(m.x, m.z, vx * speed, vz * speed, radius, this.walls, arenaLimit)
+    m.x = position.x
+    m.z = position.z
   }
 
   private updateShots(dt: number) {
+    const terrain = this.zone.terrain
     for (const shot of this.shots) {
       if (!this.playing) break
       shot.life -= dt
@@ -853,11 +886,14 @@ export class Game {
       }
       const old = pos.clone()
       pos.addScaledVector(shot.velocity, dt)
+      const wallHit = hitsWall(old, pos, this.walls, terrain)
+      if (wallHit !== null) pos.lerp(old, 1 - wallHit)
       const segment = new T.Line3(old, pos)
       if (shot.kind === 'enemy') {
         const feet = this.camera.position.clone()
         feet.y -= .64
-        if (segment.closestPointToPoint(feet, true, this.vec).distanceToSquared(feet) < .43) {
+        if (segment.closestPointToPoint(feet, true, this.vec).distanceToSquared(feet) < .43 &&
+            hitsWall(old, feet, this.walls, terrain) === null) {
           shot.life = 0
           this.hurt(shot.damage)
         }
@@ -867,11 +903,13 @@ export class Game {
           const center = this.monsterCenter(m, this.vec)
           const point = segment.closestPointToPoint(center, true, new T.Vector3())
           const radiusSquared = ammoHitRadiusSquared * m.group.scale.x ** 2
-          return point.distanceToSquared(center) < radiusSquared ? [{ m, point }] : []
+          return point.distanceToSquared(center) < radiusSquared && hitsWall(old, center, this.walls, terrain) === null
+            ? [{ m, point }] : []
         })
         if (this.spark) {
           const point = segment.closestPointToPoint(this.spark.position, true, new T.Vector3())
-          if (point.distanceToSquared(this.spark.position) < sparkRadius ** 2) contacts.push({ m: null, point })
+          if (point.distanceToSquared(this.spark.position) < sparkRadius ** 2 &&
+              hitsWall(old, this.spark.position, this.walls, terrain) === null) contacts.push({ m: null, point })
         }
         contacts.sort((a, b) => a.point.distanceToSquared(old) - b.point.distanceToSquared(old))
         for (const { m, point } of contacts) {
@@ -895,7 +933,7 @@ export class Game {
             this.repair(2)
           }
           if (shot.species === 'terra' || shot.species === 'steel') {
-            displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, shot.species === 'terra' ? 2.1 : 1.8)
+            this.displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, shot.species === 'terra' ? 2.1 : 1.8)
           }
           this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species, m.apex), shot.species)
           if (shot.species === 'terra' || shot.species === 'magma') {
@@ -903,7 +941,7 @@ export class Game {
             this.burst(point, roster[shot.species].color, radius, .32, true)
             for (const other of [...this.monsters]) {
               if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < radius) {
-                displace(other, point.x, point.z, 1.2)
+                this.displace(other, point.x, point.z, 1.2)
                 this.damage(other, shot.damage * .45 * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
               }
             }
@@ -912,7 +950,7 @@ export class Game {
             this.burst(point, roster.void.color, 3.2, .3, true)
             for (const other of [...this.monsters]) {
               if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < 3.4) {
-                displace(other, point.x, point.z, -1.6)
+                this.displace(other, point.x, point.z, -1.6)
               }
             }
           }
@@ -920,7 +958,7 @@ export class Game {
             this.burst(point, roster[shot.species].color, shot.splashRadius, .34, true)
             for (const other of [...this.monsters]) {
               if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < shot.splashRadius) {
-                displace(other, point.x, point.z, 1.4)
+                this.displace(other, point.x, point.z, 1.4)
                 this.damage(other, shot.damage * (shot.splashFactor ?? .55) * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
               }
             }
@@ -937,7 +975,11 @@ export class Game {
           if (!shotPiercing) { shot.life = 0; break }
         }
       }
-      if (pos.y < height(pos.x, pos.z) + .08) shot.life = 0
+      if (shot.life > 0 && wallHit !== null) {
+        this.burst(pos, shot.species ? roster[shot.species].color : '#ffbe92', .38, .2)
+        shot.life = 0
+      }
+      if (pos.y < terrainHeight(terrain, pos.x, pos.z) + .08) shot.life = 0
     }
     this.shots = this.shots.filter(shot => {
       if (shot.life > 0) return true

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { ammoHitRadiusSquared, piercingLaunch, targetDepth } from './aim'
 import { makeArena, makeCreature, makeGun } from './art'
+import { criticalMultiplier, dashDirection, dashStatus, dashStep, isCriticalHit } from './combat'
 import { elementalMultiplier, fireInterval, getEndlessZone, levelRepair, levels, suitIntegrity, wildAttacks, wildMaxHp } from './encounters'
 import type { GameMode } from './encounters'
 import type { ArenaHandle } from './art'
@@ -8,6 +9,7 @@ import { guns, gunSpread, nextGun } from './guns'
 import type { GunType } from './guns'
 import { buildWalls, findClearSpot, hitsWall, moveCircleWalls, pathBlocked, steerAroundWalls, terrainHeight } from './maps'
 import type { WallBox } from './maps'
+import { elementalReaction } from './reactions'
 import { autoCatchChance, autoCycleSeconds, autoCycleSlot, captureMonster, levelDamageMultiplier, nextSlot, partySize, rarityLabel, roster, startingCollection, strongestParty } from './roster'
 import type { Sound } from './audio'
 import type { Rarity, Species } from './roster'
@@ -58,14 +60,17 @@ const abilities = {
 } as const
 const isPiercing = (species: Species) => species === 'cryo' || species === 'solar' || species === 'aether'
 
-function applyBurn(monster: Wild, duration: number, damagePerSecond: number) {
+function applyBurn(monster: Wild, duration: number, damagePerSecond: number, venom = false) {
+  if (venom) monster.venom = Math.max(monster.venom, duration)
   if (monster.burn > 0 && damagePerSecond < monster.burnDamage) return
   monster.burn = damagePerSecond === monster.burnDamage ? Math.max(monster.burn, duration) : duration
   monster.burnDamage = damagePerSecond
+  monster.burnIsVenom = venom
 }
 
 const ammoLife = 1.3
 const playerRadius = .6
+const baseFov = 63
 const wildRadius = (apex: boolean) => apex ? 1.12 : .75
 const warningMaterial = new T.MeshBasicMaterial({ color: '#ffb047', transparent: true, depthWrite: false, toneMapped: false })
 const shinyMaterial = new T.MeshBasicMaterial({ color: '#ffd66a', toneMapped: false })
@@ -76,7 +81,7 @@ const sparkRadius = .85
 type Wild = ReturnType<typeof makeCreature> & {
   species: Species; hp: number; maxHp: number; tag: HTMLDivElement
   x: number; z: number; phase: number; attack: number; slow: number; root: number
-  burn: number; burnDamage: number; hurt: number; aggro: boolean; apex: boolean
+  burn: number; burnDamage: number; burnIsVenom: boolean; shock: number; venom: number; hurt: number; aggro: boolean; apex: boolean
   shiny: boolean; aura?: T.Mesh
   warning: T.Mesh; windup: number; aim: T.Vector3
   yaw: number; stride: number; lunge: number
@@ -87,10 +92,10 @@ type Shot = {
   piercing?: boolean; splashRadius?: number; splashFactor?: number
 }
 type Burst = { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; age: number; duration: number; size: number }
-type DamageNumber = { node: HTMLDivElement; target: Wild; element: Species; amount: number; position: T.Vector3; age: number; offset: number }
+type DamageNumber = { node: HTMLDivElement; target: Wild; element: Species; critical: boolean; amount: number; position: T.Vector3; age: number; offset: number }
 
 export class Game {
-  readonly camera = new T.PerspectiveCamera(63, 1, .05, 325)
+  readonly camera = new T.PerspectiveCamera(baseFov, 1, .05, 325)
   readonly renderer: T.WebGLRenderer
   readonly scene = new T.Scene()
   readonly gun = makeGun()
@@ -110,6 +115,7 @@ export class Game {
   inWave = 0
   running = false
   catchNotice: { text: string; tone: 'success' | 'miss'; rarity: Rarity; until: number; slot?: number } | null = null
+  reactionNotice: { text: string; color: string; until: number } | null = null
   result: 'won' | 'lost' | null = null
   firing = false
   yaw = 0
@@ -129,6 +135,8 @@ export class Game {
   private walkBob = 0
   private lift = 0
   private jumpSpeed = 0
+  private dashStarted = -Infinity
+  private dashVector = { x: 0, z: 0 }
   private last = 0
   private arena: ArenaHandle
   private walls: readonly WallBox[] = []
@@ -145,7 +153,7 @@ export class Game {
   constructor(
     mount: HTMLElement, private readonly tags: HTMLElement,
     private readonly updateHud: () => void, private readonly message: (value: string) => void,
-    private readonly feedback: (kind: 'hit' | 'defeat' | 'hurt' | 'end') => void,
+    private readonly feedback: (kind: 'hit' | 'crit' | 'defeat' | 'hurt' | 'end') => void,
     private readonly sound: (...sound: Sound) => void,
   ) {
     this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
@@ -185,6 +193,16 @@ export class Game {
   get streak() { return this.time < this.combo?.expiresAt ? this.combo.streak : 0 }
   get scoreMultiplier() { return comboMultiplier(this.streak) }
   get overdrive() { return this.time < this.combo?.overdriveUntil }
+  get dashRemaining() { return dashStatus(this.time, this.dashStarted).remaining }
+  radarSnapshot() {
+    return {
+      limit: this.zone.arenaLimit,
+      walls: this.walls,
+      player: { x: this.camera.position.x, z: this.camera.position.z, yaw: this.yaw },
+      monsters: this.monsters.map(({ x, z, apex, shiny }) => ({ x, z, apex, shiny })),
+      spark: this.spark ? { x: this.spark.position.x, z: this.spark.position.z } : null,
+    }
+  }
   get streakProgress() {
     if (this.overdrive) return (this.combo.overdriveUntil - this.time) / overdriveDuration
     return this.streak ? (this.combo.expiresAt - this.time) / comboWindow : 0
@@ -219,6 +237,10 @@ export class Game {
   }
 
   private startLevel(keepInputs = false) {
+    this.reactionNotice = null
+    this.dashStarted = -Infinity
+    this.camera.fov = baseFov
+    this.camera.updateProjectionMatrix()
     this.clearSpark()
     for (const shot of this.shots) this.removeShot(shot)
     for (const burst of this.bursts) { burst.mesh.removeFromParent(); burst.mesh.material.dispose() }
@@ -354,10 +376,11 @@ export class Game {
         m.root = Math.max(m.root, species === 'volt' ? 2.1 : species === 'storm' ? 2.4 : species === 'void' ? 2.2 : 4)
       }
       if (species === 'terra' || species === 'aether') m.root = Math.max(m.root, species === 'terra' ? 3 : 2.5)
+      if (species === 'volt' || species === 'storm') m.shock = 4
       if (species === 'pyro' || species === 'solar' || species === 'venom' || species === 'magma' || species === 'void') {
         const dur = species === 'solar' || species === 'venom' || species === 'magma' ? 4 : species === 'void' ? 3.5 : 3
         const dps = species === 'solar' ? 9 : species === 'magma' ? 8.5 : species === 'void' ? 8 : species === 'venom' ? 7.5 : 5.5
-        applyBurn(m, dur, dps * multiplier)
+        applyBurn(m, dur, dps * multiplier, species === 'venom')
       }
       if (species === 'aether') applyBurn(m, 3.5, 7 * multiplier)
       if (species === 'venom') m.slow = Math.max(m.slow, 3)
@@ -538,7 +561,8 @@ export class Game {
     const phase = index * 2.3
     const yaw = Math.atan2(this.camera.position.x - x, this.camera.position.z - z)
     this.monsters.push({ ...visual, tag, warning, x, z, species, apex, shiny, aura, phase, maxHp, hp: maxHp,
-      attack: 1.5 + index * .55, windup: 0, aim: new T.Vector3(), slow: 0, root: 0, burn: 0, burnDamage: 0, hurt: 0, aggro: false, yaw, stride: phase, lunge: 0 })
+      attack: 1.5 + index * .55, windup: 0, aim: new T.Vector3(), slow: 0, root: 0, burn: 0, burnDamage: 0, burnIsVenom: false,
+      venom: 0, shock: 0, hurt: 0, aggro: false, yaw, stride: phase, lunge: 0 })
   }
 
   private removeWild(m: Wild) {
@@ -587,35 +611,39 @@ export class Game {
     return out.set(m.x, m.group.position.y + 1.02 * m.group.scale.x, m.z)
   }
 
-  private damage(m: Wild, amount: number, element?: Species) {
+  private damage(m: Wild, amount: number, element?: Species, critical = false) {
     if (m.hp <= 0) return
     const dealt = Math.min(m.hp, amount)
     m.hp = Math.max(0, m.hp - amount)
     m.aggro = true
     if (element) {
       m.hurt = .19
-      const recent = this.damageNumbers.find(number => number.target === m && number.element === element && number.age < .10)
+      const label = (damage: number) => `${critical ? 'CRIT ' : ''}${Math.ceil(damage)}`
+      const recent = this.damageNumbers.find(number => number.target === m && number.element === element && number.critical === critical && number.age < .10)
       if (recent) {
         recent.amount += dealt
-        recent.node.textContent = String(Math.ceil(recent.amount))
+        recent.node.textContent = label(recent.amount)
       } else {
         const node = document.createElement('div')
-        node.className = 'damage-number'
-        node.style.color = roster[element].color
-        node.textContent = String(Math.ceil(dealt))
+        node.className = critical ? 'damage-number crit' : 'damage-number'
+        if (!critical) node.style.color = roster[element].color
+        node.textContent = label(dealt)
         this.tags.append(node)
         const previous = this.damageNumbers.find(number => number.target === m)
         const offset = previous?.offset === 1 ? -1 : 1
-        this.damageNumbers.unshift({ node, target: m, element, amount: dealt, position: this.monsterCenter(m, new T.Vector3()), age: 0, offset })
+        this.damageNumbers.unshift({ node, target: m, element, critical, amount: dealt, position: this.monsterCenter(m, new T.Vector3()), age: 0, offset })
       }
       this.feedback(m.hp === 0 ? 'defeat' : 'hit')
-      this.sound('hit', element)
+      if (critical) {
+        this.feedback('crit')
+        this.sound('crit')
+      } else this.sound('hit', element)
     }
     if (m.hp === 0) this.finishWild(m)
   }
 
   private hurt(amount: number) {
-    if (!this.running) return
+    if (!this.running || dashStatus(this.time, this.dashStarted).active) return
     this.hp = Math.max(0, this.hp - amount)
     this.feedback('hurt')
     if (this.hp === 0) this.end('lost')
@@ -660,26 +688,54 @@ export class Game {
     this.bursts.push({ mesh, age: 0, duration, size })
   }
 
+  private movementInput() {
+    return {
+      forward: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),
+      side: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
+    }
+  }
+
+  dash() {
+    if (!this.playing || this.dashRemaining > 0) return
+    const { forward, side } = this.movementInput()
+    this.dashVector = dashDirection(forward, side, this.yaw)
+    this.dashStarted = this.time
+    this.sound('dash')
+  }
+
   private move(dt: number) {
     if (this.keys.has('ArrowLeft')) this.yaw += dt * 1.9
     if (this.keys.has('ArrowRight')) this.yaw -= dt * 1.9
     if (this.keys.has('ArrowUp')) this.look(0, -dt * 650)
     if (this.keys.has('ArrowDown')) this.look(0, dt * 650)
-    const forward = Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS'))
-    const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
-    const speed = 6.4 * dt / (Math.hypot(forward, side) || 1)
+    const { forward, side } = this.movementInput()
+    const moving = Boolean(side || forward)
+    const burstTime = dashStep(this.time, dt, this.dashStarted)
+    const speed = 6.4 * (dt - burstTime)
+    const walk = dashDirection(forward, side, this.yaw)
     const camera = this.camera
-    const position = moveCircleWalls(camera.position.x, camera.position.z,
-      (side * Math.cos(this.yaw) - forward * Math.sin(this.yaw)) * speed,
-      (-side * Math.sin(this.yaw) - forward * Math.cos(this.yaw)) * speed, playerRadius, this.walls, this.zone.arenaLimit)
-    camera.position.x = position.x
-    camera.position.z = position.z
+    const position = camera.position
+    if (burstTime > 0) {
+      const burst = moveCircleWalls(position.x, position.z, this.dashVector.x * 22 * burstTime,
+        this.dashVector.z * 22 * burstTime, playerRadius, this.walls, this.zone.arenaLimit)
+      camera.position.x = burst.x
+      camera.position.z = burst.z
+    }
+    if (moving && speed > 0) {
+      const step = moveCircleWalls(position.x, position.z, walk.x * speed, walk.z * speed, playerRadius, this.walls, this.zone.arenaLimit)
+      camera.position.x = step.x
+      camera.position.z = step.z
+    }
+    const fov = baseFov + dashStatus(this.time, this.dashStarted).fovKick
+    if (camera.fov !== fov) {
+      camera.fov = fov
+      camera.updateProjectionMatrix()
+    }
     if (this.lift > 0 || this.jumpSpeed > 0) {
       this.lift = Math.max(0, this.lift + this.jumpSpeed * dt)
       this.jumpSpeed -= 18 * dt
       if (this.lift === 0) this.jumpSpeed = 0
     }
-    const moving = Boolean(side || forward)
     this.walkBob += ((moving ? 1 : 0) - this.walkBob) * Math.min(1, dt * 10)
     camera.position.y = this.groundHeight(camera.position.x, camera.position.z) + 2.04 + this.lift + Math.sin(this.time * 12) * .038 * this.walkBob
     camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
@@ -692,6 +748,8 @@ export class Game {
       if (this.playing) {
         m.slow = Math.max(0, m.slow - dt)
         m.root = Math.max(0, m.root - dt)
+        m.shock = Math.max(0, m.shock - dt)
+        m.venom = Math.max(0, m.venom - dt)
         m.hurt = Math.max(0, m.hurt - dt)
         if (m.burn > 0) {
           const burnTime = Math.min(dt, m.burn)
@@ -858,6 +916,22 @@ export class Game {
     m.z = position.z
   }
 
+  private applyReaction(m: Wild, reaction: NonNullable<ReturnType<typeof elementalReaction>>, shotDamage: number, species: Species) {
+    const source = this.monsterCenter(m, new T.Vector3())
+    const ring = source.clone()
+    ring.y = this.groundHeight(m.x, m.z) + .24
+    this.burst(ring, reaction.color, reaction.radius || 1.8, .45, true)
+    this.reactionNotice = { text: reaction.label, color: reaction.color, until: this.time + 1.35 }
+    this.sound('reaction')
+    for (const other of [...this.monsters]) {
+      if (other === m) continue
+      if (Math.hypot(other.x - source.x, other.z - source.z) >= reaction.radius ||
+          hitsWall(source, this.monsterCenter(other, this.vec), this.walls, this.zone.terrain) !== null) continue
+      if (reaction.push) this.displace(other, source.x, source.z, reaction.push)
+      this.damage(other, shotDamage * reaction.bonus * .65 * elementalMultiplier(species, other.species, other.apex), species)
+    }
+  }
+
   private updateShots(dt: number) {
     const terrain = this.zone.terrain
     for (const shot of this.shots) {
@@ -921,9 +995,17 @@ export class Game {
           if (!shot.species) continue
           shot.hit.add(m)
           this.burst(point, roster[shot.species].color, .62, .24)
+          const reaction = elementalReaction(shot.species, {
+            burn: m.burnIsVenom ? 0 : m.burn, slow: m.slow, root: m.root, shock: m.shock, venom: m.venom,
+          })
+          if (reaction) {
+            m[reaction.consume] = 0
+            if (reaction.consume === 'venom' && m.burnIsVenom) m.burn = 0
+          }
           if (shot.species === 'pyro') applyBurn(m, 1.4, 5.5 * shot.levelMultiplier)
-          if (shot.species === 'venom') { applyBurn(m, 2.2, 6.5 * shot.levelMultiplier); m.slow = Math.max(m.slow, 1.2) }
+          if (shot.species === 'venom') { applyBurn(m, 2.2, 6.5 * shot.levelMultiplier, true); m.slow = Math.max(m.slow, 1.2) }
           if (shot.species === 'magma') applyBurn(m, 2.4, 7.5 * shot.levelMultiplier)
+          if (shot.species === 'volt' || shot.species === 'storm') m.shock = 4
           if (shot.species === 'aqua') m.slow = 2.2
           if (shot.species === 'cryo') m.slow = 1.1
           if (shot.species === 'umbra') {
@@ -933,7 +1015,14 @@ export class Game {
           if (shot.species === 'terra' || shot.species === 'steel') {
             this.displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, shot.species === 'terra' ? 2.1 : 1.8)
           }
-          this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species, m.apex), shot.species)
+          const critical = isCriticalHit(point.y, m.group.position.y, 1.8 * m.group.scale.y)
+          const directDamage = shot.damage * elementalMultiplier(shot.species, m.species, m.apex)
+          this.damage(m, directDamage * (critical ? criticalMultiplier : 1), shot.species, critical)
+          if (reaction) {
+            this.damage(m, directDamage * reaction.bonus, shot.species)
+            this.applyReaction(m, reaction, shot.damage, shot.species)
+            if (reaction.push && m.hp > 0) this.displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, reaction.push)
+          }
           if (shot.species === 'terra' || shot.species === 'magma') {
             const radius = shot.species === 'terra' ? 2.8 : 2.6
             this.burst(point, roster[shot.species].color, radius, .32, true)
@@ -1025,7 +1114,7 @@ export class Game {
       if (label.textContent !== text) label.textContent = text
       m.tag.classList.toggle('charging', Boolean(warning))
       m.tag.classList.toggle('resists', matchup < 1)
-      const status = m.root > 0 ? 'SNARED' : m.burn > 0 ? 'BURN' : m.slow > 0 ? 'SLOW' : ''
+      const status = m.venom > 0 ? 'VENOM' : m.shock > 0 ? 'SHOCKED' : m.root > 0 ? 'SNARED' : m.burn > 0 ? 'BURN' : m.slow > 0 ? 'SLOW' : ''
       const badge = m.tag.lastElementChild!
       if (badge.textContent !== status) badge.textContent = status
       m.tag.classList.toggle('has-status', Boolean(status))

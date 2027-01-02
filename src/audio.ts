@@ -2,7 +2,7 @@ import type { Species } from './roster'
 
 type Voice = [wave: OscillatorType | 'noise', start: number, end: number, length: number, gain: number, delay?: number]
 type ElementSfx = 'shot' | 'hit' | 'ability'
-type CommonSfx = 'caught' | 'escaped' | 'hurt' | 'switch' | 'resume' | 'pause' | 'end' | 'toggle' | 'overdrive' | 'pickup'
+type CommonSfx = 'caught' | 'escaped' | 'hurt' | 'switch' | 'resume' | 'pause' | 'end' | 'toggle' | 'overdrive' | 'pickup' | 'dash' | 'crit' | 'reaction'
 export type Sound = [kind: ElementSfx, element: Species] | [kind: CommonSfx]
 
 const elements: Record<Species, Record<ElementSfx, Voice[]>> = {
@@ -99,6 +99,9 @@ const common: Record<CommonSfx, Voice[]> = {
   toggle: [['sine', 510, 710, .11, .20]],
   overdrive: [['sawtooth', 165, 330, .22, .12], ['triangle', 659, 988, .23, .20, .06], ['sine', 1047, 1319, .28, .19, .14]],
   pickup: [['triangle', 620, 930, .13, .20], ['sine', 1160, 1480, .19, .17, .06]],
+  dash: [['noise', 620, 2200, .18, .23], ['sine', 260, 90, .20, .15]],
+  crit: [['triangle', 1550, 940, .09, .20], ['noise', 3500, 2200, .055, .12]],
+  reaction: [['sine', 270, 85, .22, .20], ['triangle', 420, 850, .14, .19, .05], ['noise', 2100, 380, .18, .18]],
 }
 
 export class Sfx {

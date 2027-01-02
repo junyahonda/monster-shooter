@@ -58,7 +58,7 @@ test('each element schedules different shots, impacts, and abilities', async () 
     })
     assert.equal(new Set(signatures).size, Object.keys(roster).length)
   }
-  for (const kind of ['caught', 'escaped', 'hurt', 'switch', 'resume', 'pause', 'end', 'toggle']) {
+  for (const kind of ['caught', 'escaped', 'hurt', 'switch', 'resume', 'pause', 'end', 'toggle', 'dash', 'crit', 'reaction']) {
     voices.length = 0
     sfx.play(kind)
     assert.ok(voices.length > 0, kind)

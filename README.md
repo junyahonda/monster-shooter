@@ -6,6 +6,13 @@ Common monsters have a 60% catch chance, Rare monsters 35%, and Legendary monste
 
 Your active monster cycles through occupied slots every five seconds of play. Pausing stops the timer until play resumes, and manually selecting a slot (`1–5` or scroll) restarts it.
 
+## Combat and radar
+
+- **Dash with Shift.** Burst in your movement direction, or straight ahead if standing still. The dash protects you from damage for a quarter second and recharges in 2.2 seconds. Track the cooldown beside suit integrity.
+- **Aim for the head or upper core.** Direct hits to a monster's weak point deal 1.5× damage and show a gold **CRIT**.
+- **Keep shooting for elemental reactions.** Compatible shots automatically use a status already on the target, so no manual swap is required. Fire or magma against a slowed target, or water or ice against a burning one, creates a **Vaporize** burst with area damage and knockback. Volt or storm against a burning target, or fire or magma against a shocked one, causes **Overload** and damages nearby monsters. Earth or steel **Shatters** slowed or rooted targets for heavy damage. Fire, magma, or solar shots trigger **Toxic Ignite** on venom-primed targets.
+- **Check the corner radar** for arena bounds, maze walls, and your facing direction. Red dots are wild monsters, gold diamonds are shiny monsters, purple triangles are Apex monsters, and cyan rings mark Wildspark boon orbs.
+
 ## Expedition
 
 Fight through ten zones, from the Glimmerfields to Solar Crown. Pass through the giant trees of Whispering Canopy, the broken columns of Sunken Ruins, the jagged Obsidian Wastes, and the floating Astral Spire. Each zone has two waves with different monster mixes, formations, and scenery, culminating in five Apex bosses across the expedition—Apex Tempestus, Apex Magmadon, Apex Voidmaw, Apex Aetherwing, and Apex Solarion.
@@ -30,6 +37,7 @@ Open the displayed URL and choose **Expedition** or **Endless Mode**.
 | Input | Action |
 | --- | --- |
 | WASD / Space | Move / Jump |
+| Shift | Dash |
 | Mouse | Aim |
 | Left click / F | Fire |
 | G / Right click | Switch gun type |

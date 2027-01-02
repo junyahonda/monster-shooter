@@ -13,6 +13,7 @@ const box = new T.BoxGeometry(1, 1, 1)
 const cone = new T.ConeGeometry(1, 1, 6)
 const prism = new T.CylinderGeometry(.72, 1, 1, 8)
 const crystal = new T.OctahedronGeometry(1)
+const backdropRing = new T.TorusGeometry(1, .035, 6, 38)
 const voidRingGeo = new T.TorusGeometry(.44, .06, 6, 18)
 const apexCrownGeo = new T.TorusGeometry(.56, .065, 6, 20)
 const statusRingGeo = new T.RingGeometry(.76, .94, 24)
@@ -50,8 +51,32 @@ function shape(parent: T.Object3D, geometry: T.BufferGeometry, color: T.ColorRep
   return mesh
 }
 
+function batchScenery(group: T.Group) {
+  const batches = new Map<string, T.Mesh<T.BufferGeometry, T.Material>[]>()
+  group.updateMatrixWorld(true)
+  group.traverse(node => {
+    if (!(node instanceof T.Mesh)) return
+    const key = [node.geometry.id, node.material.id, node.castShadow, node.receiveShadow].join(':')
+    const batch = batches.get(key)
+    if (batch) batch.push(node)
+    else batches.set(key, [node])
+  })
+  const toLocal = group.matrixWorld.clone().invert()
+  const matrix = new T.Matrix4()
+  group.clear()
+  for (const meshes of batches.values()) {
+    const { geometry, material, castShadow, receiveShadow } = meshes[0]
+    const batch = new T.InstancedMesh(geometry, material, meshes.length)
+    batch.castShadow = castShadow
+    batch.receiveShadow = receiveShadow
+    meshes.forEach((mesh, i) => batch.setMatrixAt(i, matrix.multiplyMatrices(toLocal, mesh.matrixWorld)))
+    group.add(batch)
+  }
+}
+
 export type ArenaHandle = {
   setZone: (palette: ArenaPalette, terrain: TerrainType, walls: readonly WallBox[], limit: number) => void
+  setShadows: (enabled: boolean) => void
   update: (time: number) => void
 }
 
@@ -83,7 +108,6 @@ const atmosphere: Record<ArenaTheme, { sun: string; light: number; stars: number
 
 function makeBackdrop(theme: ArenaTheme) {
   const group = new T.Group()
-  const ring = new T.TorusGeometry(1, .035, 6, 38)
   const accent = glowPaint(atmosphere[theme].motes, .6)
   const bounds = new T.Box3()
   const clearance = 67
@@ -153,15 +177,15 @@ function makeBackdrop(theme: ArenaTheme) {
         break
       case 'astral':
         prop(crystal, '#507aaa', 0, 9.4, 0, 2, 7.5, 2).rotation.z = -.18
-        prop(ring, accent, 0, 9.4, 0, 5.2, 5.2, 5.2).rotation.set(.65, .24, -.32)
-        prop(ring, '#adabf8', 0, 9.4, 0, 6.7, 6.7, 6.7).rotation.set(-.8, .24, .34)
+        prop(backdropRing, accent, 0, 9.4, 0, 5.2, 5.2, 5.2).rotation.set(.65, .24, -.32)
+        prop(backdropRing, '#adabf8', 0, 9.4, 0, 6.7, 6.7, 6.7).rotation.set(-.8, .24, .34)
         prop(crystal, '#b8f5ff', -6.2, 6.2, 2.1, .7, 2, .7)
         break
       case 'solar':
         prop(prism, '#a77353', 0, 2.3, 0, 8, 5.2, 5.7)
         prop(prism, '#ce955e', 0, 6.1, 0, 5.7, 3.4, 4.4)
         prop(prism, '#ebae67', 0, 8.4, 0, 3.9, 2.2, 3.5)
-        prop(ring, accent, 0, 12.1, 0, 3.2, 3.2, 3.2)
+        prop(backdropRing, accent, 0, 12.1, 0, 3.2, 3.2, 3.2)
         prop(crystal, '#ffdc82', 0, 12.1, 0, 1.1, 2.1, 1.1)
         break
     }
@@ -177,6 +201,7 @@ function makeBackdrop(theme: ArenaTheme) {
       vignette.position.z += z * offset
     }
   }
+  batchScenery(group)
   return group
 }
 
@@ -260,6 +285,12 @@ export function makeArena(scene: T.Scene): ArenaHandle {
   const cover = new T.Group()
   const wallMaterial = new T.MeshStandardMaterial({ roughness: .92 })
   const capMaterial = new T.MeshStandardMaterial({ roughness: .73 })
+  let wallBatch: T.InstancedMesh | undefined
+  let capBatch: T.InstancedMesh | undefined
+  let previousWalls: readonly WallBox[] | undefined
+  let previousTerrain: TerrainType | undefined
+  let previousTint: string | undefined
+  let previousLimit: number | undefined
   scene.add(cover)
   const meadow = new T.Group()
   const ridges = new T.Group()
@@ -274,7 +305,7 @@ export function makeArena(scene: T.Scene): ArenaHandle {
     const h = 4 + rand() * 12
     const crag = shape(ridges, rock, i % 3 === 0 ? '#528c92' : i % 3 === 1 ? '#6ca19d' : '#7cb0a2', x, 3.2, z, 3.2 + rand() * 5.8, h, 4 + rand() * 5)
     crag.rotation.y = rand() * 6
-    crag.castShadow = false
+    crag.castShadow = crag.receiveShadow = false
   }
 
   // Distant outer mountain silhouettes for horizon parallax depth
@@ -293,6 +324,7 @@ export function makeArena(scene: T.Scene): ArenaHandle {
       cap.receiveShadow = false
     }
   }
+  batchScenery(ridges)
 
   const height = (x: number, z: number) => terrainHeight('meadow', x, z)
   const north = -65, south = 65, west = -65, east = 65
@@ -315,12 +347,15 @@ export function makeArena(scene: T.Scene): ArenaHandle {
   const crystalGlow = glowPaint('#78ebf5', .42)
   for (const [x, z, s] of [[-65, 9, .6], [65, -24, .9], [-22, -65, 1.4], [24, -65, 1.5], [-65, -31, 1.8], [12, 65, .5], [65, 16, 1.2], [-22, 65, 1]]) {
     const y = height(x, z)
-    shape(meadow, rock, '#66818a', x, y + .25 * s, z, 1.05 * s, .55 * s, .85 * s)
+    const base = shape(meadow, rock, '#66818a', x, y + .25 * s, z, 1.05 * s, .55 * s, .85 * s)
+    base.castShadow = base.receiveShadow = false
     for (let j = -1; j < 2; j++) {
       const gem = shape(meadow, crystal, j === 0 ? crystalGlow : '#41b4d0', x + j * .45 * s, y + .62 * s, z + j * .16, .32 * s, (1.25 - Math.abs(j) * .48) * s, .34 * s)
       gem.rotation.set(.16, .65, j * -.34)
+      gem.castShadow = gem.receiveShadow = false
     }
   }
+  batchScenery(meadow)
 
   // Landmark 1 (North): Sanctuary Gate with animated levitating crystal & halo
   const marker = new T.Group()
@@ -379,18 +414,27 @@ export function makeArena(scene: T.Scene): ArenaHandle {
   const lanternMat = glowPaint('#ffe088', .85)
   for (const [lx, lz] of [[-2.9, -2.1], [2.9, -2.1], [-2.9, 2.1], [2.9, 2.1]]) {
     shape(southPad, prism, '#4c6270', lx, 1.05, lz, .24, 1.75, .24)
-    shape(southPad, crystal, lanternMat, lx, 2.15, lz, .26, .34, .26)
+    const tip = shape(southPad, crystal, lanternMat, lx, 2.15, lz, .26, .34, .26)
+    tip.castShadow = tip.receiveShadow = false
   }
 
   // Perimeter pylons are positioned on the current zone's square boundary.
-  const pylonTipMat = glowPaint('#8de8dc', .5)
-  const pylons = [-1, 1].flatMap(side => [-.67, -.33, 0, .33, .67].flatMap(offset => [[side, offset], [offset, side]])).map(([x, z]) => {
-    const pylon = new T.Group()
-    shape(pylon, prism, '#576f79', 0, .95, 0, .32, 2, .32)
-    shape(pylon, crystal, pylonTipMat, 0, 2.25, 0, .26, .45, .26)
-    scene.add(pylon)
-    return { x, z, pylon }
-  })
+  const pylons = [-1, 1].flatMap(side => [-.67, -.33, 0, .33, .67].flatMap(offset => [[side, offset], [offset, side]]))
+  const pylonPosts = new T.InstancedMesh(prism, paint('#576f79'), pylons.length)
+  const pylonTips = new T.InstancedMesh(crystal, glowPaint('#8de8dc', .5), pylons.length)
+  pylonPosts.castShadow = pylonPosts.receiveShadow = true
+  scene.add(pylonPosts, pylonTips)
+  const setInstance = (batch: T.InstancedMesh, i: number, x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
+    instance.position.set(x, y, z)
+    instance.scale.set(sx, sy, sz)
+    instance.updateMatrix()
+    batch.setMatrixAt(i, instance.matrix)
+  }
+  const instance = new T.Object3D()
+  const refreshInstances = (batch: T.InstancedMesh) => {
+    batch.instanceMatrix.needsUpdate = true
+    batch.computeBoundingSphere()
+  }
 
   // Grass tufts & wildflowers
   const grass = new T.InstancedMesh(cone, paint('#ffffff'), 1380)
@@ -483,23 +527,29 @@ export function makeArena(scene: T.Scene): ArenaHandle {
     }
     cloudGroup.add(c)
   }
+  batchScenery(cloudGroup)
 
   return {
+    setShadows(enabled) { sun.castShadow = enabled },
     setZone(palette, profileType, walls, limit) {
       const { theme } = palette
       const profile = atmosphere[theme]
+      const terrainChanged = previousTerrain !== profileType
+      const limitChanged = previousLimit !== limit
       meadow.visible = grass.visible = flowers.visible = theme === 'glimmer'
       cloudGroup.visible = profile.stars === 0
-      activeBackdrop?.removeFromParent()
-      activeBackdrop = undefined
+      let backdrop: T.Group | undefined
       if (theme !== 'glimmer') {
-        let backdrop = backdrops.get(theme)
+        backdrop = backdrops.get(theme)
         if (!backdrop) {
           backdrop = makeBackdrop(theme)
           backdrops.set(theme, backdrop)
         }
+      }
+      if (activeBackdrop !== backdrop) {
+        activeBackdrop?.removeFromParent()
+        if (backdrop) scene.add(backdrop)
         activeBackdrop = backdrop
-        scene.add(backdrop)
       }
       sky.material.uniforms.uStars.value = profile.stars
       sky.material.uniforms.uSunStrength.value = profile.light
@@ -516,55 +566,86 @@ export function makeArena(scene: T.Scene): ArenaHandle {
       cloudTop.color.set(palette.horizon)
       cloudShade.color.set(palette.sky).lerp(cloudTop.color, .55)
 
-      const bounds = limit * 1.45
-      Object.assign(sun.shadow.camera, { left: -bounds, right: bounds, top: bounds, bottom: -bounds })
-      sun.shadow.camera.updateProjectionMatrix()
-      for (const { x, z, pylon } of pylons) {
-        const px = x * (limit + .5), pz = z * (limit + .5)
-        pylon.position.set(px, terrainHeight(profileType, px, pz), pz)
+      if (limitChanged) {
+        const bounds = limit * 1.45
+        Object.assign(sun.shadow.camera, { left: -bounds, right: bounds, top: bounds, bottom: -bounds })
+        sun.shadow.camera.updateProjectionMatrix()
+        previousLimit = limit
+      }
+      if (terrainChanged || limitChanged) {
+        pylons.forEach(([x, z], i) => {
+          const px = x * (limit + .5), pz = z * (limit + .5)
+          const y = terrainHeight(profileType, px, pz)
+          setInstance(pylonPosts, i, px, y + .95, pz, .32, 2, .32)
+          setInstance(pylonTips, i, px, y + 2.25, pz, .26, .45, .26)
+        })
+        refreshInstances(pylonPosts)
+        refreshInstances(pylonTips)
       }
 
       const [base, crest, seam, stone, trim] = groundColors[profileType]
-      const low = new T.Color(base), high = new T.Color(crest), detail = new T.Color(seam)
-      const tint = new T.Color(palette.ground)
-      for (let i = 0; i < v.count; i++) v.setY(i, terrainHeight(profileType, v.getX(i), v.getZ(i)))
-      for (let i = 0; i < v.count; i += 3) {
-        const x = (v.getX(i) + v.getX(i + 1) + v.getX(i + 2)) / 3
-        const y = (v.getY(i) + v.getY(i + 1) + v.getY(i + 2)) / 3
-        const z = (v.getZ(i) + v.getZ(i + 1) + v.getZ(i + 2)) / 3
-        const noise = Math.sin(x * 71.21 + z * 45.17) * .5 + .5
-        const stripe = Math.sin(x * .17 + z * .18 + 1.7 * Math.sin(z * .18))
-        color.copy(low).lerp(high, T.MathUtils.clamp((y + .35) / 2.8 + stripe * .13, 0, 1))
-        if (profileType === 'meadow') {
-          const trail = Math.min(Math.abs(x - 3.2 * Math.sin((z - 4) * .16)), Math.abs(z + 6.5 - Math.sin(x * .14) * 1.6))
-          if (trail < 1.55 + noise * .6) color.copy(detail)
-        } else if (profileType === 'ember_crater') {
-          if (Math.abs(stripe + .22 * Math.sin(x * .7 - z * .35)) < .13) color.lerp(detail, .78)
-        } else {
-          color.lerp(detail, Math.max(0, stripe) ** 5 * .36)
-        }
-        color.lerp(tint, .09).multiplyScalar(.92 + noise * .16)
-        for (let j = 0; j < 3; j++) colors.setXYZ(i + j, color.r, color.g, color.b)
+      if (terrainChanged) {
+        for (let i = 0; i < v.count; i++) v.setY(i, terrainHeight(profileType, v.getX(i), v.getZ(i)))
+        v.needsUpdate = true
+        terrain.computeVertexNormals()
+        terrain.computeBoundingSphere()
       }
-      v.needsUpdate = colors.needsUpdate = true
-      terrain.computeVertexNormals()
-      terrain.computeBoundingSphere()
+      if (terrainChanged || previousTint !== palette.ground) {
+        const low = new T.Color(base), high = new T.Color(crest), detail = new T.Color(seam)
+        const tint = new T.Color(palette.ground)
+        for (let i = 0; i < v.count; i += 3) {
+          const x = (v.getX(i) + v.getX(i + 1) + v.getX(i + 2)) / 3
+          const y = (v.getY(i) + v.getY(i + 1) + v.getY(i + 2)) / 3
+          const z = (v.getZ(i) + v.getZ(i + 1) + v.getZ(i + 2)) / 3
+          const noise = Math.sin(x * 71.21 + z * 45.17) * .5 + .5
+          const stripe = Math.sin(x * .17 + z * .18 + 1.7 * Math.sin(z * .18))
+          color.copy(low).lerp(high, T.MathUtils.clamp((y + .35) / 2.8 + stripe * .13, 0, 1))
+          if (profileType === 'meadow') {
+            const trail = Math.min(Math.abs(x - 3.2 * Math.sin((z - 4) * .16)), Math.abs(z + 6.5 - Math.sin(x * .14) * 1.6))
+            if (trail < 1.55 + noise * .6) color.copy(detail)
+          } else if (profileType === 'ember_crater') {
+            if (Math.abs(stripe + .22 * Math.sin(x * .7 - z * .35)) < .13) color.lerp(detail, .78)
+          } else {
+            color.lerp(detail, Math.max(0, stripe) ** 5 * .36)
+          }
+          color.lerp(tint, .09).multiplyScalar(.92 + noise * .16)
+          for (let j = 0; j < 3; j++) colors.setXYZ(i + j, color.r, color.g, color.b)
+        }
+        colors.needsUpdate = true
+        previousTint = palette.ground
+      }
 
-      cover.clear()
       wallMaterial.color.set(stone)
       capMaterial.color.set(trim)
-      for (const wall of walls) {
-        const { bottom, top } = wallHeights(wall, profileType)
-        const cap = .23
-        shape(cover, box, wallMaterial, wall.x, (bottom + top - cap) / 2, wall.z, wall.w, top - bottom - cap, wall.d)
-        shape(cover, box, capMaterial, wall.x, top - cap / 2, wall.z, wall.w, cap, wall.d)
+      if (terrainChanged || previousWalls !== walls) {
+        if (!wallBatch || !capBatch || wallBatch.count !== walls.length) {
+          wallBatch?.dispose()
+          capBatch?.dispose()
+          cover.clear()
+          wallBatch = new T.InstancedMesh(box, wallMaterial, walls.length)
+          capBatch = new T.InstancedMesh(box, capMaterial, walls.length)
+          wallBatch.castShadow = wallBatch.receiveShadow = capBatch.castShadow = capBatch.receiveShadow = true
+          cover.add(wallBatch, capBatch)
+        }
+        walls.forEach((wall, i) => {
+          const { bottom, top } = wallHeights(wall, profileType)
+          const cap = .23
+          setInstance(wallBatch!, i, wall.x, (bottom + top - cap) / 2, wall.z, wall.w, top - bottom - cap, wall.d)
+          setInstance(capBatch!, i, wall.x, top - cap / 2, wall.z, wall.w, cap, wall.d)
+        })
+        refreshInstances(wallBatch)
+        refreshInstances(capBatch)
+        previousWalls = walls
       }
-      for (let i = 0; i < moteCount; i++) {
-        const [x, y, z] = moteBase[i]
-        moteGround[i] = terrainHeight(profileType, x, z)
-        motePositions[i * 3 + 1] = y + moteGround[i]
+      if (terrainChanged) {
+        for (let i = 0; i < moteCount; i++) {
+          const [x, y, z] = moteBase[i]
+          moteGround[i] = terrainHeight(profileType, x, z)
+          motePositions[i * 3 + 1] = y + moteGround[i]
+        }
+        moteGeo.computeBoundingSphere()
+        previousTerrain = profileType
       }
-      moteGeo.computeBoundingSphere()
     },
     update(time: number) {
       gateCore.position.y = 3.7 + Math.sin(time * 1.6) * .22

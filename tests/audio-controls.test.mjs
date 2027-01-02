@@ -7,18 +7,69 @@ import { loadSettings, saveSettings } from '../src/settings.ts'
 test('control settings persist together, including zero volume; invalid values fall back or clamp', () => {
   let saved = null
   const storage = { getItem: () => saved, setItem: (_, value) => { saved = value } }
-  const defaults = { muted: false, volume: .65, sensitivity: 1 }
+  const defaults = { muted: false, volume: .65, sensitivity: 1, quality: 'high' }
   assert.deepEqual(loadSettings(storage), defaults)
-  const custom = { muted: true, volume: 0, sensitivity: 2.2 }
+  const custom = { muted: true, volume: 0, sensitivity: 2.2, quality: 'low' }
   saveSettings(storage, custom)
   assert.deepEqual(loadSettings(storage), custom)
   saved = '{"volume":120,"sensitivity":0,"muted":"true"}'
-  assert.deepEqual(loadSettings(storage), { muted: false, volume: 1, sensitivity: .25 })
+  assert.deepEqual(loadSettings(storage), { muted: false, volume: 1, sensitivity: .25, quality: 'high' })
+  saved = '{"quality":"ultra"}'
+  assert.deepEqual(loadSettings(storage), defaults)
   saved = '{'
   assert.deepEqual(loadSettings(storage), defaults)
   const blocked = { getItem() { throw new Error() }, setItem() { throw new Error() } }
   assert.doesNotThrow(() => saveSettings(blocked, custom))
   assert.deepEqual(loadSettings(blocked), defaults)
+})
+
+test('audio suspension is lazy, lets menu sounds finish and can be interrupted by resume or hide', async () => {
+  const { context, voices } = mockAudio()
+  let created = 0
+  const sfx = new Sfx(() => { created++; return context })
+  await sfx.suspend()
+  assert.equal(created, 0)
+
+  await sfx.unlock()
+  sfx.play('pause')
+  await sfx.suspend(true)
+  assert.equal(context.state, 'running')
+  voices.at(-1).onended()
+  assert.equal(context.state, 'suspended')
+
+  await sfx.unlock()
+  sfx.play('end')
+  await sfx.suspend(true)
+  await sfx.unlock()
+  for (const voice of voices.slice(1)) voice.onended()
+  assert.equal(context.state, 'running')
+
+  sfx.play('pause')
+  await sfx.suspend(true)
+  await sfx.suspend()
+  assert.equal(context.state, 'suspended')
+  assert.equal(voices.at(-1).stopAt, undefined)
+  await sfx.unlock()
+  assert.equal(context.state, 'running')
+
+  context.suspend = async () => { throw new Error() }
+  await assert.doesNotReject(sfx.suspend())
+})
+
+test('unlock queues a resume when suspension has not yet changed the audio state', async t => {
+  const { context } = mockAudio()
+  const sfx = new Sfx(() => context)
+  await sfx.unlock()
+  let finishSuspending
+  const suspended = new Promise(resolve => { finishSuspending = resolve })
+  context.suspend = () => suspended.then(() => { context.state = 'suspended' })
+  const resume = t.mock.method(context, 'resume', () => suspended.then(() => { context.state = 'running' }))
+  const pause = sfx.suspend()
+  const resumeAfterPause = sfx.unlock()
+  assert.equal(resume.mock.callCount(), 1)
+  finishSuspending()
+  await Promise.all([pause, resumeAfterPause])
+  assert.equal(context.state, 'running')
 })
 
 test('audio is lazy, survives unavailable Web Audio, and gates all voices behind mute', async () => {
@@ -99,6 +150,7 @@ function mockAudio() {
   const context = {
     state: 'suspended', currentTime: 0, sampleRate: 10, destination: node(),
     async resume() { this.state = 'running' },
+    async suspend() { this.state = 'suspended' },
     createGain: () => ({ ...node(), gain: param() }),
     createDynamicsCompressor: node,
     createOscillator: () => source('sine', param()),

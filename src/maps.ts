@@ -28,7 +28,8 @@ export function terrainHeight(terrain: TerrainType, x: number, z: number) {
   return distance <= 7 ? 0 : profiles[terrain](x, z) * smooth((distance - 7) / 12)
 }
 
-export type WallBox = { x: number; z: number; w: number; d: number; h: number }
+type WallExtents = { minX: number; maxX: number; minZ: number; maxZ: number }
+export type WallBox = { x: number; z: number; w: number; d: number; h: number } & Partial<WallExtents>
 type Point = { x: number; z: number }
 type Point3 = Point & { y: number }
 type Span = { enter: number; exit: number }
@@ -52,9 +53,12 @@ const layouts = {
 export type MazeLayout = keyof typeof layouts
 export const mazeLayouts = Object.keys(layouts) as MazeLayout[]
 
-export function buildWalls(layout: MazeLayout, limit: number): WallBox[] {
+export function buildWalls(layout: MazeLayout, limit: number): (WallBox & WallExtents)[] {
   const scale = limit / 42
-  return layouts[layout].map(([x, z, w, d, h = 3.6]) => ({ x: x * scale, z: z * scale, w: w * scale, d: d * scale, h }))
+  return layouts[layout].map(([x, z, w, d, h = 3.6]) => {
+    x *= scale; z *= scale; w *= scale; d *= scale
+    return { x, z, w, d, h, minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 }
+  })
 }
 
 function overlaps(x: number, z: number, radius: number, wall: WallBox) {
@@ -123,10 +127,12 @@ function boxEntry(a: number, b: number, min: number, max: number, span: Span) {
 
 export function hitsWall(a: Point3, b: Point3, walls: readonly WallBox[], terrain: TerrainType): number | null {
   let hit: number | null = null
+  const span: Span = { enter: 0, exit: 1 }
   for (const wall of walls) {
-    const span: Span = { enter: 0, exit: hit ?? 1 }
-    if (!boxEntry(a.x, b.x, wall.x - wall.w / 2, wall.x + wall.w / 2, span) ||
-        !boxEntry(a.z, b.z, wall.z - wall.d / 2, wall.z + wall.d / 2, span)) continue
+    span.enter = 0
+    span.exit = hit ?? 1
+    if (!boxEntry(a.x, b.x, wall.minX ?? wall.x - wall.w / 2, wall.maxX ?? wall.x + wall.w / 2, span) ||
+        !boxEntry(a.z, b.z, wall.minZ ?? wall.z - wall.d / 2, wall.maxZ ?? wall.z + wall.d / 2, span)) continue
     const { bottom, top } = wallHeights(wall, terrain)
     if (boxEntry(a.y, b.y, bottom, top, span)) hit = span.enter
   }
@@ -136,9 +142,8 @@ export function hitsWall(a: Point3, b: Point3, walls: readonly WallBox[], terrai
 export function pathBlocked(a: Point, b: Point, radius: number, walls: readonly WallBox[]) {
   return walls.some(wall => {
     const span = { enter: 0, exit: 1 }
-    const w = wall.w / 2 + radius, d = wall.d / 2 + radius
-    return boxEntry(a.x, b.x, wall.x - w, wall.x + w, span) &&
-      boxEntry(a.z, b.z, wall.z - d, wall.z + d, span)
+    return boxEntry(a.x, b.x, (wall.minX ?? wall.x - wall.w / 2) - radius, (wall.maxX ?? wall.x + wall.w / 2) + radius, span) &&
+      boxEntry(a.z, b.z, (wall.minZ ?? wall.z - wall.d / 2) - radius, (wall.maxZ ?? wall.z + wall.d / 2) + radius, span)
   })
 }
 

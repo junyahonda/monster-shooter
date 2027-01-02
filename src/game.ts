@@ -9,6 +9,7 @@ import { guns, gunSpread, nextGun } from './guns'
 import type { GunType } from './guns'
 import { buildWalls, findClearSpot, hitsWall, moveCircleWalls, pathBlocked, steerAroundWalls, terrainHeight } from './maps'
 import type { WallBox } from './maps'
+import type { GraphicsQuality } from './settings'
 import { elementalReaction } from './reactions'
 import { autoCatchChance, autoCycleSeconds, autoCycleSlot, captureMonster, levelDamageMultiplier, nextSlot, partySize, rarityLabel, roster, startingCollection, strongestParty } from './roster'
 import type { Sound } from './audio'
@@ -21,6 +22,10 @@ const dropGeometry = new T.SphereGeometry(1, 10, 7)
 const leafGeometry = new T.SphereGeometry(1, 6, 4)
 const shardGeometry = new T.OctahedronGeometry(1)
 const shotAxis = new T.Vector3(0, 0, 1)
+const shotDirection = new T.Vector3()
+const shotSegment = new T.Line3()
+const shotPoint = new T.Vector3()
+const shotTarget = new T.Vector3()
 const ringGeometry = new T.TorusGeometry(1, .045, 5, 26)
 const ammo = {
   pyro: { geometry: shotGeometry, shape: [.12, .12, .34], tail: 1.55, kick: .70, speed: 36, spread: [0] },
@@ -85,6 +90,7 @@ type Wild = ReturnType<typeof makeCreature> & {
   shiny: boolean; aura?: T.Mesh
   warning: T.Mesh; windup: number; aim: T.Vector3
   yaw: number; stride: number; lunge: number
+  route?: { until: number; goalX: number; goalZ: number; far: boolean; waypoint: { x: number; z: number } | null }
 }
 type Shot = {
   mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; velocity: T.Vector3; life: number; kind: 'ammo' | 'enemy'
@@ -138,8 +144,13 @@ export class Game {
   private dashStarted = -Infinity
   private dashVector = { x: 0, z: 0 }
   private last = 0
+  private frameId?: number
+  private readonly frameCallback = (now: number) => this.frame(now)
+  private inFrame = false
+  private needsRender = false
   private arena: ArenaHandle
   private walls: readonly WallBox[] = []
+  private wallsKey?: string
   private monsters: Wild[] = []
   private shots: Shot[] = []
   private bursts: Burst[] = []
@@ -155,10 +166,9 @@ export class Game {
     private readonly updateHud: () => void, private readonly message: (value: string) => void,
     private readonly feedback: (kind: 'hit' | 'crit' | 'defeat' | 'hurt' | 'end') => void,
     private readonly sound: (...sound: Sound) => void,
+    private quality: GraphicsQuality,
   ) {
     this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
-    this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.toneMapping = T.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.18
@@ -172,10 +182,48 @@ export class Game {
     this.flash.add(this.flashCore)
     this.gun.muzzle.add(this.flash)
     this.arena = makeArena(this.scene)
-    this.reset()
+    this.applyQuality()
     this.resize()
     window.addEventListener('resize', () => this.resize())
-    requestAnimationFrame(this.frame)
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.cancelFrame()
+      else if (this.playing) this.requestFrame()
+      else if (this.needsRender) this.render()
+    })
+  }
+
+  resume() {
+    this.running = true
+    this.requestFrame()
+  }
+
+  pause() {
+    this.running = false
+    this.cancelFrame()
+    if (!this.inFrame && this.wallsKey) this.render()
+  }
+
+  private requestFrame() {
+    if (this.playing && !document.hidden && this.frameId === undefined) this.frameId = requestAnimationFrame(this.frameCallback)
+  }
+
+  private cancelFrame() {
+    if (this.frameId !== undefined) cancelAnimationFrame(this.frameId)
+    this.frameId = undefined
+    this.last = 0
+  }
+
+  setQuality(quality: GraphicsQuality) {
+    if (quality === this.quality) return
+    this.quality = quality
+    this.applyQuality()
+    this.resize()
+  }
+
+  private applyQuality() {
+    const shadows = this.quality === 'high'
+    this.renderer.shadowMap.enabled = shadows
+    this.arena.setShadows(shadows)
   }
 
   get species() { return this.party[this.active]?.species ?? 'pyro' }
@@ -258,7 +306,11 @@ export class Game {
     this.wave = 1
     this.pitch = -.077
     const { palette, terrain, layout, arenaLimit } = this.zone
-    this.walls = buildWalls(layout, arenaLimit)
+    const wallsKey = `${layout}:${arenaLimit}`
+    if (this.wallsKey !== wallsKey) {
+      this.wallsKey = wallsKey
+      this.walls = buildWalls(layout, arenaLimit)
+    }
     this.camera.position.set(0, this.groundHeight(0, 0) + 2.04, 0)
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
     this.arena.setZone(palette, terrain, this.walls, arenaLimit)
@@ -275,6 +327,7 @@ export class Game {
     const position = moveCircleWalls(m.x, m.z, amount * dx / distance, amount * dz / distance, wildRadius(m.apex), this.walls, this.zone.arenaLimit)
     m.x = position.x
     m.z = position.z
+    m.route = undefined
   }
 
   slot(index: number) {
@@ -433,7 +486,9 @@ export class Game {
   private resize() {
     this.camera.aspect = innerWidth / innerHeight
     this.camera.updateProjectionMatrix()
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality === 'high' ? 1.5 : 1))
     this.renderer.setSize(innerWidth, innerHeight)
+    if (!this.running && this.wallsKey) this.render()
   }
 
   private repair(amount: number) {
@@ -673,7 +728,7 @@ export class Game {
       tail.position.z = -profile.tail - .35
       mesh.add(tail)
     } else mesh.scale.z *= 1.3
-    mesh.quaternion.setFromUnitVectors(shotAxis, velocity.clone().normalize())
+    mesh.quaternion.setFromUnitVectors(shotAxis, shotDirection.copy(velocity).normalize())
     this.scene.add(mesh)
     this.shots.push({ mesh, velocity, life, kind, species, damage, levelMultiplier, hit: new Set(), piercing, splashRadius, splashFactor })
   }
@@ -855,7 +910,6 @@ export class Game {
     }
     const { arenaLimit, terrain, pace } = this.zone
     const player = this.camera.position
-    const blocked = m.aggro && pathBlocked(m, player, 0, this.walls)
     if (m.windup) {
       m.windup = Math.max(0, m.windup - dt)
       if (m.windup) return
@@ -863,7 +917,7 @@ export class Game {
       m.lunge = attack.kind === 'melee' ? 1 : .85
       if (attack.kind === 'melee') {
         const reach = m.apex ? attack.range * 1.15 : attack.range
-        if (distance < reach && this.lift < .8 && !blocked) this.hurt(attack.damage)
+        if (distance < reach && this.lift < .8 && !pathBlocked(m, player, 0, this.walls)) this.hurt(attack.damage)
         if (m.apex) {
           const pos = new T.Vector3(m.x, terrainHeight(terrain, m.x, m.z) + 1.4, m.z)
           const direction = m.aim.clone().sub(pos).normalize()
@@ -887,7 +941,7 @@ export class Game {
       return
     }
     m.attack -= dt
-    if (m.aggro && !blocked && m.attack <= 0 && distance < attack.range && this.time >= this.nextWindup) {
+    if (m.aggro && m.attack <= 0 && distance < attack.range && this.time >= this.nextWindup && !pathBlocked(m, player, 0, this.walls)) {
       m.windup = m.apex ? 1.3 : attack.windup
       m.aim.copy(this.camera.position).y -= .48
       this.nextWindup = this.time + .58
@@ -895,9 +949,18 @@ export class Game {
     }
     const t = this.time * .8 + m.phase
     const radius = wildRadius(m.apex)
-    const routing = m.aggro && (blocked || (distance > 5.5 && pathBlocked(m, player, radius, this.walls)))
-    const target = routing ? steerAroundWalls(m, player, radius, this.walls, arenaLimit) : player
-    const tx = routing ? target.x - m.x : dx, tz = routing ? target.z - m.z : dz
+    const far = distance > 5.5
+    let route = m.route
+    if (m.aggro && (!route || this.time >= route.until || route.far !== far ||
+      Math.hypot(player.x - route.goalX, player.z - route.goalZ) > 1.2 ||
+      (route.waypoint && Math.hypot(route.waypoint.x - m.x, route.waypoint.z - m.z) < .16))) {
+      const blocked = pathBlocked(m, player, far ? radius : 0, this.walls)
+      const waypoint = blocked ? steerAroundWalls(m, player, radius, this.walls, arenaLimit) : null
+      m.route = route = { until: this.time + .25, goalX: player.x, goalZ: player.z, far, waypoint }
+    }
+    const target = m.aggro ? route?.waypoint : null
+    const routing = Boolean(target)
+    const tx = target ? target.x - m.x : dx, tz = target ? target.z - m.z : dz
     const radial = !m.aggro ? 0 : routing ? 1 : attack.kind === 'melee' ? Number(distance > attack.range * .8)
       : distance > 9 ? 1 : distance < 5.5 ? -.72 : 0
     const strafe = !routing && m.aggro && attack.kind === 'ranged' ? Math.sin(t) * .55 : 0
@@ -952,39 +1015,41 @@ export class Game {
         if (nearest) {
           const speed = shot.velocity.length()
           shot.velocity.lerp(this.monsterCenter(nearest, this.vec).sub(pos).normalize().multiplyScalar(speed), Math.min(1, dt * 9))
-          shot.mesh.quaternion.setFromUnitVectors(shotAxis, shot.velocity.clone().normalize())
+          shot.mesh.quaternion.setFromUnitVectors(shotAxis, shotDirection.copy(shot.velocity).normalize())
         }
         shot.mesh.rotateZ(dt * 15)
       }
-      const old = pos.clone()
+      const { start: old, end } = shotSegment
+      old.copy(pos)
       pos.addScaledVector(shot.velocity, dt)
       const wallHit = hitsWall(old, pos, this.walls, terrain)
       if (wallHit !== null) pos.lerp(old, 1 - wallHit)
-      const segment = new T.Line3(old, pos)
+      end.copy(pos)
       if (shot.kind === 'enemy') {
-        const feet = this.camera.position.clone()
+        const feet = shotTarget.copy(this.camera.position)
         feet.y -= .64
-        if (segment.closestPointToPoint(feet, true, this.vec).distanceToSquared(feet) < .43 &&
+        if (shotSegment.closestPointToPoint(feet, true, this.vec).distanceToSquared(feet) < .43 &&
             hitsWall(old, feet, this.walls, terrain) === null) {
           shot.life = 0
           this.hurt(shot.damage)
         }
       } else {
-        const contacts: { m: Wild | null; point: T.Vector3 }[] = this.monsters.flatMap(m => {
-          if (shot.hit.has(m)) return []
+        const contacts: { m: Wild | null; depth: number }[] = []
+        for (const m of this.monsters) {
+          if (shot.hit.has(m)) continue
           const center = this.monsterCenter(m, this.vec)
-          const point = segment.closestPointToPoint(center, true, new T.Vector3())
+          const depth = shotSegment.closestPointToPointParameter(center, true)
           const radiusSquared = ammoHitRadiusSquared * m.group.scale.x ** 2
-          return point.distanceToSquared(center) < radiusSquared && hitsWall(old, center, this.walls, terrain) === null
-            ? [{ m, point }] : []
-        })
-        if (this.spark) {
-          const point = segment.closestPointToPoint(this.spark.position, true, new T.Vector3())
-          if (point.distanceToSquared(this.spark.position) < sparkRadius ** 2 &&
-              hitsWall(old, this.spark.position, this.walls, terrain) === null) contacts.push({ m: null, point })
+          if (shotSegment.at(depth, shotPoint).distanceToSquared(center) < radiusSquared &&
+              hitsWall(old, center, this.walls, terrain) === null) contacts.push({ m, depth })
         }
-        contacts.sort((a, b) => a.point.distanceToSquared(old) - b.point.distanceToSquared(old))
-        for (const { m, point } of contacts) {
+        if (this.spark) {
+          const depth = shotSegment.closestPointToPointParameter(this.spark.position, true)
+          if (shotSegment.at(depth, shotPoint).distanceToSquared(this.spark.position) < sparkRadius ** 2 &&
+              hitsWall(old, this.spark.position, this.walls, terrain) === null) contacts.push({ m: null, depth })
+        }
+        contacts.sort((a, b) => a.depth - b.depth)
+        for (const { m, depth } of contacts) {
           const shotPiercing = Boolean(shot.piercing || (shot.species && isPiercing(shot.species)))
           if (!m) {
             this.popSpark()
@@ -993,6 +1058,7 @@ export class Game {
           }
           if (m.hp <= 0) continue
           if (!shot.species) continue
+          const point = shotSegment.at(depth, shotPoint)
           shot.hit.add(m)
           this.burst(point, roster[shot.species].color, .62, .24)
           const reaction = elementalReaction(shot.species, {
@@ -1051,11 +1117,11 @@ export class Game {
             }
           }
           if (shot.species === 'volt' || shot.species === 'storm') {
-            const source = this.monsterCenter(m, new T.Vector3())
+            const source = this.monsterCenter(m, shotTarget)
             const other = this.monsters.find(candidate => candidate !== m && Math.hypot(candidate.x - m.x, candidate.z - m.z) < 5.4 &&
               hitsWall(source, this.monsterCenter(candidate, this.vec), this.walls, terrain) === null)
             if (other) {
-              const end = this.monsterCenter(other, new T.Vector3())
+              const end = this.monsterCenter(other, this.vec)
               const bolt = this.projectileArc(point, end)
               this.bursts.push({ mesh: bolt, duration: .15, age: 0, size: 0 })
               this.damage(other, (shot.species === 'storm' ? 8 : 9) * shot.levelMultiplier * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
@@ -1087,7 +1153,7 @@ export class Game {
     const mesh = new T.Mesh(shotGeometry, new T.MeshBasicMaterial({ color: roster.volt.color, transparent: true }))
     mesh.position.copy(a).lerp(b, .5)
     mesh.scale.set(.085, .085, a.distanceTo(b) * .58)
-    mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), b.clone().sub(a).normalize())
+    mesh.quaternion.setFromUnitVectors(shotAxis, shotDirection.subVectors(b, a).normalize())
     this.scene.add(mesh)
     return mesh
   }
@@ -1140,7 +1206,10 @@ export class Game {
     })
   }
 
-  private frame = (now: number) => {
+  private frame(now: number) {
+    this.frameId = undefined
+    if (document.hidden || !this.running) return
+    this.inFrame = true
     const dt = Math.min(.05, (now - (this.last || now)) / 1000)
     this.last = now
     if (this.playing) {
@@ -1165,7 +1234,7 @@ export class Game {
       this.recoil *= Math.exp(-dt * 15)
       this.switchAnim = Math.max(0, this.switchAnim - dt * 5.2)
     }
-    const visualTime = this.playing ? this.time : this.time === 0 ? now / 1000 : this.time
+    const visualTime = this.time
     this.arena.update(visualTime)
     this.updateWild(dt, visualTime)
     if (this.playing) {
@@ -1182,6 +1251,18 @@ export class Game {
         return true
       })
     }
+    this.updateHud()
+    this.render(dt)
+    this.inFrame = false
+    this.requestFrame()
+  }
+
+  private render(dt = 0) {
+    if (document.hidden) {
+      this.needsRender = true
+      return
+    }
+    this.needsRender = false
     const t = this.time
     const side = T.MathUtils.clamp(this.camera.aspect * .31, .28, .66)
     const gunScale = T.MathUtils.clamp(.76 + this.camera.aspect * .07, .78, .88)
@@ -1207,8 +1288,6 @@ export class Game {
       this.updateTags()
       this.updateDamageNumbers(this.playing ? dt : 0)
     }
-    this.updateHud()
     this.renderer.render(this.scene, this.camera)
-    requestAnimationFrame(this.frame)
   }
 }

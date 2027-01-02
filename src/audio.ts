@@ -112,11 +112,16 @@ export class Sfx {
   private lastHit = -Infinity
   private lastHurt = -Infinity
   private active = new Set<AudioScheduledSourceNode>()
+  private suspendWhenQuiet = false
+  private suspensionRequested = false
   private readonly createContext: () => AudioContext
 
   constructor(createContext = () => new AudioContext()) { this.createContext = createContext }
 
   async unlock() {
+    const resume = this.suspensionRequested
+    this.suspensionRequested = false
+    this.suspendWhenQuiet = false
     try {
       if (!this.context) {
         const context = this.createContext()
@@ -127,9 +132,23 @@ export class Sfx {
         this.master = master
         this.context = context
       }
-      if (this.context.state !== 'running') await this.context.resume()
+      if (resume || this.context.state !== 'running') await this.context.resume()
     } catch {
       // Audio is optional if the browser blocks it.
+    }
+  }
+
+  async suspend(afterVoices = false) {
+    this.suspendWhenQuiet = afterVoices && this.active.size > 0
+    if (this.suspendWhenQuiet) return
+    try {
+      if (this.context && this.context.state !== 'closed') {
+        this.stop()
+        this.suspensionRequested = true
+        await this.context.suspend()
+      }
+    } catch {
+      // Audio may be unavailable.
     }
   }
 
@@ -194,7 +213,13 @@ export class Sfx {
         source = oscillator
       }
       this.active.add(source)
-      source.onended = () => { this.active.delete(source); source.disconnect(); filter?.disconnect(); gain.disconnect() }
+      source.onended = () => {
+        this.active.delete(source)
+        source.disconnect()
+        filter?.disconnect()
+        gain.disconnect()
+        if (this.suspendWhenQuiet && !this.active.size) void this.suspend()
+      }
       source.start(start)
       source.stop(end)
     }

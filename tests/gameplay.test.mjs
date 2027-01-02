@@ -458,6 +458,14 @@ test('switching gun types changes projectile fan, piercing, and launcher splash 
   assert.equal(game.gun.setType.mock.calls[0].arguments[0], 'scatter')
 
   projectile.mock.resetCalls()
+  game.time = 5
+  const cryo = addSpecies(game, 'cryo')
+  game.slot(cryo.slot)
+  game.fire()
+  assert.equal(projectile.mock.callCount(), 3)
+  assert.equal(projectile.mock.calls[0].arguments[9], true)
+
+  projectile.mock.resetCalls()
   game.time = 10
   game.setGun('rail')
   game.fire()

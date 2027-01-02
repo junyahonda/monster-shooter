@@ -296,9 +296,13 @@ export class Game {
     const shotSpeed = profile.speed * gunDef.speed
     const shotDamage = def.damage * multiplier * gunDef.damage
     const piercing = isPiercing(species) || gunDef.piercing
+    const spreads = gunSpread(this.gunType ?? 'pulse', profile.spread, Math.random())
     if (piercing) {
-      const { origin, velocity } = piercingLaunch(ray, shotSpeed)
-      this.projectile('ammo', origin, velocity, def.color, gunDef.scale, ammoLife, species, shotDamage, multiplier, true, gunDef.splashRadius, gunDef.splashFactor)
+      for (const spread of spreads) {
+        const spreadRay = spread ? new T.Ray(this.camera.position, direction.clone().applyAxisAngle(worldUp, spread)) : ray
+        const { origin, velocity } = piercingLaunch(spreadRay, shotSpeed)
+        this.projectile('ammo', origin, velocity, def.color, gunDef.scale, ammoLife, species, shotDamage, multiplier, true, gunDef.splashRadius, gunDef.splashFactor)
+      }
       return
     }
     const muzzle = this.gun.muzzle.getWorldPosition(new T.Vector3())
@@ -307,7 +311,6 @@ export class Game {
       depth = targetDepth(ray, this.monsterCenter(m, this.vec), depth, ammoHitRadiusSquared * m.group.scale.x ** 2)
     }
     if (this.spark) depth = targetDepth(ray, this.spark.position, depth, sparkRadius ** 2)
-    const spreads = gunSpread(this.gunType ?? 'pulse', profile.spread, Math.random())
     for (const spread of spreads) {
       const velocity = direction.clone().applyAxisAngle(worldUp, spread).multiplyScalar(depth)
         .add(this.camera.position).sub(muzzle).normalize().multiplyScalar(shotSpeed)

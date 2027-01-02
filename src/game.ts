@@ -962,8 +962,9 @@ export class Game {
             }
           }
           if (shot.species === 'volt' || shot.species === 'storm') {
+            const source = this.monsterCenter(m, new T.Vector3())
             const other = this.monsters.find(candidate => candidate !== m && Math.hypot(candidate.x - m.x, candidate.z - m.z) < 5.4 &&
-              hitsWall(point, this.monsterCenter(candidate, this.vec), this.walls, terrain) === null)
+              hitsWall(source, this.monsterCenter(candidate, this.vec), this.walls, terrain) === null)
             if (other) {
               const end = this.monsterCenter(other, new T.Vector3())
               const bolt = this.projectileArc(point, end)

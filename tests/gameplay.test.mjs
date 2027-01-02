@@ -434,6 +434,27 @@ test('Volt and Storm chain lightning skips covered monsters and arcs to visible 
   }
 })
 
+test('chain lightning reaches an exposed monster when the impact point lies on a wall face', t => {
+  const primary = Object.assign(wild('leaf', 100), { x: .75, z: -3.2 })
+  const visible = Object.assign(wild('leaf', 100), { x: 2, z: -3.2 })
+  const game = gameWith(primary, visible)
+  game.vec = new Vector3()
+  game.bursts = []
+  game.damage = t.mock.fn()
+  game.projectileArc = t.mock.fn(() => new Group())
+  game.walls = [{ x: 0, z: -4, w: 1, d: 2, h: 4 }]
+  const mesh = new Group()
+  mesh.position.y = 1.02
+  game.shots = [{ mesh, kind: 'ammo', species: 'volt', hit: new Set(), velocity: new Vector3(0, 0, -80), life: 1,
+    damage: 10, levelMultiplier: 1 }]
+
+  game.updateShots(.05)
+  assert.equal(mesh.position.z, -3)
+  assert.deepEqual(game.damage.mock.calls.map(call => call.arguments[0]), [primary, visible])
+  assert.equal(game.projectileArc.mock.callCount(), 1)
+  assert.equal(game.projectileArc.mock.calls[0].arguments[0].z, -3)
+})
+
 test('wave members including the Apex and Wildspark are displaced from covered spawn positions', t => {
   const game = gameWith()
   game.level = 3

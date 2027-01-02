@@ -19,12 +19,17 @@ test('elemental ammo rewards counters, resists mirrors, and leaves unrelated ele
   assert.equal(elementalMultiplier('pyro', 'volt'), 1)
 })
 
-test('a small opening squad ramps into a mixed final encounter with one counterable apex', () => {
+test('a small opening squad ramps into multi-boss expedition encounters covering all species', () => {
   assert.equal(waves[0].members.length, 3)
   assert.deepEqual(new Set(waves.flatMap(wave => wave.members)), new Set(Object.keys(roster)))
+  const bossWaves = waves.filter(wave => wave.apex)
+  assert.equal(bossWaves.length, 5)
+  assert.equal(new Set(bossWaves.map(wave => wave.apex)).size, 5)
+  for (const wave of bossWaves) {
+    assert.equal(wave.members.filter(species => species === wave.apex).length, 1)
+  }
   const final = waves.at(-1)
-  assert.ok(waves.slice(0, -1).every(wave => !wave.apex))
-  assert.equal(final.members.filter(species => species === final.apex).length, 1)
+  assert.equal(final.apex, 'solar')
   assert.ok(startingParty().some(member => member && elementalMultiplier(member.species, final.apex, true) > 1))
 })
 

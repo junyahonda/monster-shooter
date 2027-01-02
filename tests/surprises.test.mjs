@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addCatch, startingParty } from '../src/roster.ts'
+import { captureMonster, startingCollection } from '../src/roster.ts'
 import { comboMultiplier, defeatScore, emptyCombo, isShinySpawn, recordDefeat, rollWildsparkBoon, shinyCatchChance, shinyCatchLevels, surpriseShotModifiers } from '../src/surprises.ts'
 
 test('a defeat extends the combo for 5.5 seconds; a defeat at expiry starts over', () => {
@@ -40,13 +40,15 @@ test('only non-apex monsters can be shiny, with better capture odds and double s
 })
 
 test('new shiny catches start at level 2 and duplicate shiny catches add two levels', () => {
-  const party = startingParty()
-  assert.equal(addCatch(party, 'leaf', undefined, shinyCatchLevels(true)).level, 2)
-  assert.equal(addCatch(party, 'leaf', undefined, shinyCatchLevels(true)).level, 4)
-  assert.equal(addCatch(party, 'leaf', undefined, shinyCatchLevels(false)).level, 5)
-  addCatch(party, 'gale')
-  assert.equal(addCatch(party, 'cryo', 9, shinyCatchLevels(true)), null)
-  assert.equal(addCatch(party, 'cryo', 3, shinyCatchLevels(true)).level, 2)
+  const collection = startingCollection()
+  assert.equal(captureMonster(collection, 'leaf', shinyCatchLevels(true)).level, 2)
+  assert.equal(captureMonster(collection, 'leaf', shinyCatchLevels(true)).level, 4)
+  assert.equal(captureMonster(collection, 'leaf', shinyCatchLevels(false)).level, 5)
+  captureMonster(collection, 'gale')
+  captureMonster(collection, 'terra')
+  const sixth = captureMonster(collection, 'cryo', shinyCatchLevels(true))
+  assert.equal(sixth.level, 2)
+  assert.equal(collection.length, 6)
 })
 
 test('each quarter of the Wildspark roll range selects a distinct boon', () => {

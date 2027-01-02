@@ -2,8 +2,9 @@ import { Sfx } from './audio'
 import { Game } from './game'
 import { fireInterval, levelRepair, levels, suitIntegrity } from './encounters'
 import type { GameMode } from './encounters'
+import { guns } from './guns'
 import { loadProgress, recordProgress } from './progress'
-import { rarityLabel, roster } from './roster'
+import { partySize, rarityLabel, roster } from './roster'
 import type { Species } from './roster'
 import { loadSettings, saveSettings } from './settings'
 import './style.css'
@@ -16,8 +17,8 @@ const target = icon('M12 2v5m0 10v5M2 12h5m10 0h5m-3-5a8 8 0 1 1-11-1', 19)
 const capture = icon('M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5m0-9a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z', 19)
 const twoDigits = (n: number) => String(n).padStart(2, '0')
 const zoneLabel = (level: number, name: string) => `${twoDigits(level)} / ${name.toUpperCase()}`
-const expeditionBrief = `Defeat wild monsters to recruit them into your blaster. Clear ${levels.length} zones, upgrade your suit and blaster, and defeat Apex Solarion to secure the reserve.`
-const endlessBrief = 'Survive an escalating circuit through every arena. Keep your crew between zones and face an Apex every third zone. How far can you go?'
+const expeditionBrief = `Defeat wild monsters to collect them all—your strongest 5 slot into your gun automatically. Clear ${levels.length} zones, switch between 5 gun types, and defeat 5 Apex bosses.`
+const endlessBrief = 'Survive an escalating circuit through every arena. Keep your full collection and strongest 5 crew between zones, facing rotating Apex bosses every third zone.'
 const rarityBadge = (species: Species) => {
   const { rarity } = roster[species]
   return `<em class="rarity" data-rarity="${rarity}">${rarityLabel[rarity]}</em>`
@@ -35,6 +36,11 @@ const portrait = (kind: Species) => {
     gale: 'M9 26 2 14l14 4 8-13 5 12 17-4-8 13',
     umbra: 'M9 25 4 5q11 2 14 13m12 0Q34 7 44 5l-5 20',
     aether: 'M8 25 1 12l12 3-1-9 9 8 3-11 4 11 9-8-1 9 11-3-7 13',
+    venom: 'M4 24C4 11 13 5 24 5s20 6 20 19H4Z',
+    steel: 'M8 25 4 12l10 3 4-10 6 6 6-6 4 10 10-3-4 13',
+    magma: 'M7 26 3 15l9 2 4-11 8 7 8-7 4 11 9-2-4 11',
+    storm: 'M8 26 2 13l12 3 5-11 5 9 5-9 5 11 12-3-6 13',
+    void: 'M7 26 2 10l12 6 10-12 10 12 12-6-5 16',
   }
   return `<svg aria-hidden="true" viewBox="0 0 48 44" fill="none"><path d="${top[kind]}" fill="currentColor" stroke="#102739" stroke-width="2.2" stroke-linejoin="round"/><path d="M6 27c0-8 7-13 18-13s18 5 18 13-7 13-18 13S6 35 6 27Z" fill="currentColor" stroke="#102739" stroke-width="2.2"/><path d="M14 28c0-3 2.1-5 4.2-5s3.8 2 3.8 5-1.5 5-3.8 5-4.2-2-4.2-5Zm12 0c0-3 1.5-5 3.8-5s4.2 2 4.2 5-2 5-4.2 5-3.8-2-3.8-5Z" fill="#102739"/><path d="M16.7 26h.1m11.9 0h.1" stroke="#fff8d7" stroke-linecap="round" stroke-width="2.5"/><path d="M22 34q2 2 4 0" stroke="#102739" stroke-linecap="round" stroke-width="1.5"/></svg>`
 }
@@ -58,10 +64,14 @@ app.innerHTML = `
     <footer class="hud-bottom">
       <div class="health">${heart}<div><div class="metric"><span>SUIT INTEGRITY</span><strong id="hp"></strong></div><div class="health-track"><i id="health-fill"></i></div><small class="capture-label">AUTO-CATCH ON DEFEAT</small></div></div>
       <div class="party">
-        <div class="party-line"><span>◈ &nbsp; MONSTER-PARTY GUN</span><span id="party-count">02 / 04 LINKED</span></div>
+        <div class="party-line">
+          <span>◈ &nbsp; STRONGEST 5 ACTIVE</span>
+          <button type="button" id="gun-switch" class="gun-switch" title="Switch gun type (G or Right-Click)"><kbd>G</kbd> <strong id="gun-name">PULSE BLASTER</strong> <small id="gun-trait">Balanced</small></button>
+          <span id="party-count">02 / 05 · 02 COLLECTED</span>
+        </div>
         <div id="slots" class="slots"></div>
         <div class="cycle"><span>AUTO-CYCLE</span><div class="cycle-track" aria-hidden="true"><i id="cycle-fill"></i></div></div>
-        <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>LMB</kbd> Fire</span><span><kbd>1–4</kbd> / <kbd>Scroll</kbd> Switch</span><span><kbd>Q</kbd> Ability</span></div>
+        <div class="controls"><span><kbd>W A S D</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>LMB</kbd> Fire</span><span><kbd>G</kbd> / <kbd>RMB</kbd> Gun</span><span><kbd>1–5</kbd> / <kbd>Scroll</kbd> Monster</span><span><kbd>Q</kbd> Ability</span></div>
       </div>
       <div class="ability" id="ability"><div class="ability-symbol" id="ability-icon"></div><div><span class="ability-label"><kbd>Q</kbd> <span id="ability-slot">SLOT 1</span> ABILITY</span><strong id="ability-name"></strong><div class="ability-status" id="ability-status"></div><div class="ability-track"><i id="ability-fill"></i></div></div></div>
     </footer>
@@ -87,8 +97,8 @@ app.innerHTML = `
       <aside class="field-card" aria-label="Field guide">
         <div class="field-header"><span>FIELD GUIDE</span><b>3 STEPS</b></div>
         <div class="brief"><div>${target}</div><section><strong>Read the wild</strong><p>Match ammo to weaknesses. Move when an attack warning appears.</p></section></div>
-        <div class="brief"><div>${capture}</div><section><strong>Catch on defeat</strong><p>Defeated monsters have a chance to join. Duplicates level up your crew; stronger rarities are harder to catch.</p></section></div>
-        <div class="brief"><div>${icon('m12 2-9 12h8l1 8 9-12h-8l-1-8Z', 19)}</div><section><strong>Cycle your crew</strong><p>Your active monster cycles automatically. <kbd>1–4</kbd> or scroll to switch early; <kbd>Q</kbd> activates its ability.</p></section></div>
+        <div class="brief"><div>${capture}</div><section><strong>Keep every catch</strong><p>Defeated monsters join your collection automatically without releasing any. Your strongest 5 stay active; duplicates level them up.</p></section></div>
+        <div class="brief"><div>${icon('m12 2-9 12h8l1 8 9-12h-8l-1-8Z', 19)}</div><section><strong>Guns &amp; crew</strong><p>Press <kbd>G</kbd> or right-click to swap between 5 gun types. Monsters auto-cycle; <kbd>1–5</kbd> or scroll switches early and <kbd>Q</kbd> fires abilities.</p></section></div>
         <section class="field-settings" aria-label="Audio and controls">
           <div class="field-header"><span>AUDIO &amp; CONTROLS</span><button class="sound-toggle" id="menu-mute" type="button" aria-label="Mute sound" aria-keyshortcuts="M"></button></div>
           <label for="volume">SFX volume <output id="volume-value" for="volume"></output></label>
@@ -100,13 +110,6 @@ app.innerHTML = `
     </div>
     <footer class="screen-footer"><span><i></i> ZONE <b id="menu-zone">${zoneLabel(1, levels[0].name)}</b></span><span>FIELD TERMINAL <b>V.01</b></span></footer>
   </section>
-  <dialog id="swap" aria-labelledby="swap-title" aria-describedby="swap-help">
-    <div class="swap-kicker">◈ &nbsp; CAPTURE COMPLETE · PARTY FULL</div>
-    <h2 id="swap-title"></h2>
-    <p id="swap-help">Choose a slot to replace its monster, or release the new catch. The arena is paused while you decide.</p>
-    <div id="swap-options" class="slots"></div>
-    <button id="release-catch" type="button" autofocus>Release catch <kbd>Esc</kbd></button>
-  </dialog>
 `
 
 function el<T extends HTMLElement = HTMLElement>(id: string) { return document.getElementById(id) as T }
@@ -129,9 +132,7 @@ const audio = new Sfx()
 audio.setLevel(settings.volume, settings.muted)
 let game: Game
 let renderedParty = ''
-const swap = el<HTMLDialogElement>('swap')
-let releaseAim: () => void
-let aimMode: 'menu' | 'swap' | 'requesting' | 'locked' | 'drag' = 'menu'
+let aimMode: 'menu' | 'requesting' | 'locked' | 'drag' = 'menu'
 let lockAttempt = 0
 let pointer: number | undefined
 let dragMoved = false
@@ -219,14 +220,14 @@ function drawHud() {
   const notice = game.catchNotice
   const showNotice = notice && notice.until > game.time
   const catchNotice = el('catch-notice')
-  catchNotice.hidden = !showNotice || game.pendingCatch !== null
+  catchNotice.hidden = !showNotice
   if (showNotice) {
     catchNotice.dataset.tone = notice.tone
     catchNotice.dataset.rarity = notice.rarity
     set('catch-notice', notice.text)
   }
   const newSlot = showNotice ? notice.slot : undefined
-  const key = game.party.map(member => member ? `${member.species}:${member.level}` : '').join('/') + ':' + game.active + ':' + newSlot
+  const key = game.party.map(member => member ? `${member.species}:${member.level}` : '').join('/') + ':' + game.active + ':' + newSlot + ':' + game.collection.length + ':' + game.gunType
   if (key !== renderedParty) {
     renderedParty = key
     el('slots').innerHTML = game.party.map((member, index) => {
@@ -237,7 +238,12 @@ function drawHud() {
       const status = [live ? 'ACTIVE' : '', newSlot === index ? 'NEW' : ''].filter(Boolean).join(' · ')
       return `<button type="button" class="slot ${live ? 'selected' : ''} ${newSlot === index ? 'new-link' : ''}" data-slot="${index}" aria-pressed="${live}" title="${m.name} · ${m.element} · ${m.ammo}" style="--element:${m.color}"><span class="slot-num">${index + 1} · Lv.${level}</span>${status ? `<span class="slot-flag">${status}</span>` : ''}<span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small>${rarityBadge(species)} · ${m.ammo}</small></span></button>`
     }).join('')
-    set('party-count', `${String(game.party.filter(Boolean).length).padStart(2, '0')} / 04 LINKED`)
+    const activeCount = game.party.filter(Boolean).length
+    const reserve = game.reserveCount
+    set('party-count', `${String(activeCount).padStart(2, '0')} / 0${partySize} ACTIVE · ${String(game.collection.length).padStart(2, '0')} COLLECTED${reserve ? ` (${reserve} RESERVE)` : ''}`)
+    const gunDef = guns[game.gunType]
+    set('gun-name', gunDef.name.toUpperCase())
+    set('gun-trait', gunDef.trait)
     el('ability').style.setProperty('--element', roster[game.species].color)
     set('ability-icon', roster[game.species].glyph)
     set('ability-name', roster[game.species].ability)
@@ -281,18 +287,6 @@ function drawHud() {
   const remaining = game.cooldowns[game.active]
   set('ability-status', remaining ? `RECHARGING · ${Math.ceil(remaining)}s` : '●  READY')
   el('ability-fill').style.width = 100 * (1 - remaining / roster[game.species].cooldown) + '%'
-  if (game.pendingCatch && !swap.open) {
-    releaseAim()
-    const species = game.pendingCatch
-    el('swap-title').innerHTML = `Caught ${roster[species].name} Lv.1! ${rarityBadge(species)}`
-    el('swap-options').innerHTML = game.party.map((member, index) => {
-      if (!member) return ''
-      const { species, level } = member
-      const m = roster[species]
-      return `<button type="button" class="slot" data-slot="${index}" style="--element:${m.color}" aria-label="Replace ${m.name} level ${level} in slot ${index + 1}"><span class="slot-num">${index + 1} · Lv.${level}</span><span class="portrait">${portrait(species)}</span><span class="slot-copy"><strong>${m.name}</strong><small>${rarityBadge(species)} · ${index === game.active ? 'Active slot' : m.element}</small></span></button>`
-    }).join('')
-    swap.showModal()
-  }
 }
 
 function clearPointer() {
@@ -397,7 +391,7 @@ if (game!) {
   }
 
   const requestAim = () => {
-    if (aimMode !== 'menu' && aimMode !== 'swap') return
+    if (aimMode !== 'menu') return
     aimMode = 'requesting'
     const attempt = ++lockAttempt
     deploy.disabled = true
@@ -411,34 +405,18 @@ if (game!) {
     } catch { fallback(attempt) }
   }
 
-  releaseAim = () => {
-    aimMode = 'swap'
-    game.firing = mouseFiring = false
-    clearPointer()
-    if (isLocked()) document.exitPointerLock()
+  const switchGun = () => {
+    if (!game.playing) return
+    const type = game.cycleGun(1)
+    audio.play('switch')
+    toast(`${guns[type].name} · ${guns[type].trait}`)
   }
 
-  const finishSwap = (replacement?: number, resume = true) => {
-    if (!game.resolveCatch(replacement)) return
-    swap.close()
-    if (game.result) { deploy.focus({ preventScroll: true }); return }
-    if (game.pendingCatch) { drawHud(); return }
-    if (game.levelComplete) {
-      if (game.mode === 'endless') advanceEndless()
-      else { pause('level'); return }
-    }
-    if (resume) {
-      game.running = false
-      requestAim()
-    } else pause('paused')
-  }
-
-  el('swap-options').addEventListener('click', event => {
-    const button = (event.target as Element).closest<HTMLElement>('[data-slot]')
-    if (button) finishSwap(Number(button.dataset.slot))
+  el('gun-switch').addEventListener('click', event => {
+    switchGun()
+    ;(event.currentTarget as HTMLElement).blur()
   })
-  el('release-catch').addEventListener('click', () => finishSwap())
-  swap.addEventListener('cancel', event => { event.preventDefault(); finishSwap(undefined, false) })
+  canvas.addEventListener('contextmenu', event => { if (game.playing) event.preventDefault() })
 
   deploy.addEventListener('click', () => {
     if (aimMode === 'menu') requestAim()
@@ -469,6 +447,11 @@ if (game!) {
   const updateFiring = () => { game.firing = game.keys.has('KeyF') || mouseFiring }
   canvas.addEventListener('mousedown', event => {
     if (!game.playing) return
+    if (event.button === 2) {
+      event.preventDefault()
+      switchGun()
+      return
+    }
     if (event.button === 0 && aimMode === 'locked') {
       mouseFiring = true
       updateFiring()
@@ -515,13 +498,6 @@ if (game!) {
   }, { passive: false })
   document.addEventListener('keydown', event => {
     const code = event.code
-    if (swap.open) {
-      if (/^Digit[1-4]$/.test(code)) {
-        event.preventDefault()
-        if (!event.repeat) finishSwap(Number(code.at(-1)) - 1)
-      }
-      return
-    }
     if (aimMode !== 'menu' && !event.repeat && (code === 'Escape' || code === 'KeyP')) {
       event.preventDefault()
       pause('paused')
@@ -530,12 +506,13 @@ if (game!) {
     if (!game.playing) return
     if ((code === 'Space' || code === 'Enter') && event.target instanceof Element &&
       event.target.closest('button, input, [role="button"], [role="slider"]')) return
-    if (!/^(Key[WASDQF]|Space|Arrow(Up|Down|Left|Right)|Digit[1-4])$/.test(code)) return
+    if (!/^(Key[WASDQFG]|Space|Arrow(Up|Down|Left|Right)|Digit[1-5])$/.test(code)) return
     event.preventDefault()
     if (event.repeat) return
     game.keys.add(code)
     if (code === 'Space') game.jump()
     else if (code === 'KeyQ') game.ability()
+    else if (code === 'KeyG') switchGun()
     else if (code === 'KeyF') { updateFiring(); game.fire() }
     else if (code.startsWith('Digit')) select(Number(code.at(-1)) - 1)
   })
@@ -543,6 +520,6 @@ if (game!) {
     game.keys.delete(event.code)
     if (event.code === 'KeyF') updateFiring()
   })
-  window.addEventListener('blur', () => { if (aimMode !== 'swap') pause('paused', false) })
-  document.addEventListener('visibilitychange', () => { if (document.hidden && aimMode !== 'swap') pause('paused', false) })
+  window.addEventListener('blur', () => { pause('paused', false) })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause('paused', false) })
 }

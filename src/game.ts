@@ -4,7 +4,9 @@ import { height, makeArena, makeCreature, makeGun } from './art'
 import { elementalMultiplier, fireInterval, getEndlessZone, levelRepair, levels, suitIntegrity, wildAttacks, wildMaxHp } from './encounters'
 import type { GameMode } from './encounters'
 import type { ArenaHandle } from './art'
-import { addCatch, autoCatchChance, autoCycleSeconds, autoCycleSlot, levelDamageMultiplier, nextSlot, rarityLabel, roster, startingParty } from './roster'
+import { guns, gunSpread, nextGun } from './guns'
+import type { GunType } from './guns'
+import { autoCatchChance, autoCycleSeconds, autoCycleSlot, captureMonster, levelDamageMultiplier, nextSlot, partySize, rarityLabel, roster, startingCollection, strongestParty } from './roster'
 import type { Sound } from './audio'
 import type { Rarity, Species } from './roster'
 import { comboMultiplier, comboWindow, defeatScore, emptyCombo, isShinySpawn, overdriveDuration, recordDefeat, rollWildsparkBoon, shinyCatchChance, shinyCatchLevels, surpriseShotModifiers } from './surprises'
@@ -28,6 +30,11 @@ const ammo = {
   gale: { geometry: shardGeometry, shape: [.31, .065, .30], tail: .8, kick: .48, speed: 59, spread: [0] },
   umbra: { geometry: dropGeometry, shape: [.16, .16, .25], tail: 1.1, kick: .82, speed: 38, spread: [0] },
   aether: { geometry: shardGeometry, shape: [.15, .15, .68], tail: 1.5, kick: 1.22, speed: 54, spread: [0] },
+  venom: { geometry: dropGeometry, shape: [.16, .14, .22], tail: .9, kick: .75, speed: 34, spread: [0] },
+  steel: { geometry: shardGeometry, shape: [.14, .14, .44], tail: .8, kick: 1.05, speed: 50, spread: [0] },
+  magma: { geometry: shotGeometry, shape: [.24, .22, .28], tail: 1.3, kick: 1.4, speed: 32, spread: [0] },
+  storm: { geometry: shardGeometry, shape: [.12, .12, .56], tail: 1.35, kick: .85, speed: 56, spread: [-.045, .045] },
+  void: { geometry: dropGeometry, shape: [.20, .20, .32], tail: 1.5, kick: 1.25, speed: 40, spread: [0] },
 } as const
 const abilities = {
   pyro: { radius: 10, damage: 35 },
@@ -41,6 +48,11 @@ const abilities = {
   gale: { radius: 12, damage: 24 },
   umbra: { radius: 11, damage: 32 },
   aether: { radius: 15, damage: 46 },
+  venom: { radius: 11, damage: 24 },
+  steel: { radius: 10, damage: 26 },
+  magma: { radius: 12, damage: 44 },
+  storm: { radius: 14, damage: 38 },
+  void: { radius: 15, damage: 56 },
 } as const
 const isPiercing = (species: Species) => species === 'cryo' || species === 'solar' || species === 'aether'
 
@@ -75,6 +87,7 @@ type Wild = ReturnType<typeof makeCreature> & {
 type Shot = {
   mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; velocity: T.Vector3; life: number; kind: 'ammo' | 'enemy'
   species?: Species; hit: Set<Wild>; damage: number; levelMultiplier: number
+  piercing?: boolean; splashRadius?: number; splashFactor?: number
 }
 type Burst = { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; age: number; duration: number; size: number }
 type DamageNumber = { node: HTMLDivElement; target: Wild; element: Species; amount: number; position: T.Vector3; age: number; offset: number }
@@ -85,9 +98,11 @@ export class Game {
   readonly scene = new T.Scene()
   readonly gun = makeGun()
   readonly keys = new Set<string>()
-  party = startingParty()
-  cooldowns = [0, 0, 0, 0]
+  collection = startingCollection()
+  party = strongestParty(this.collection)
+  cooldowns = Array.from({ length: partySize }, () => 0)
   active = 0
+  gunType: GunType = 'pulse'
   hp = 100
   score = 0
   caught = 0
@@ -103,7 +118,6 @@ export class Game {
   yaw = 0
   pitch = -.05
   time = 0
-  private pendingCatches: Species[] = []
   private combo = emptyCombo
   private rapidUntil = 0
   private sparkAt = 0
@@ -159,8 +173,8 @@ export class Game {
   }
 
   get species() { return this.party[this.active]?.species ?? 'pyro' }
-  get pendingCatch() { return this.pendingCatches[0] ?? null }
-  get playing() { return this.running && !this.levelComplete && this.pendingCatch === null }
+  get playing() { return this.running && !this.levelComplete }
+  get reserveCount() { return Math.max(0, this.collection.length - this.party.filter(Boolean).length) }
   get cycleProgress() { return Math.min(1, (this.time - this.lastSwitch) / autoCycleSeconds) }
   get zone() {
     if (this.mode !== 'endless') return levels[this.level - 1]
@@ -181,23 +195,25 @@ export class Game {
   reset(mode: GameMode = this.mode) {
     for (const monster of this.monsters) this.removeWild(monster)
     this.monsters = []
-    this.party = startingParty()
-    this.pendingCatches = []
+    this.collection = startingCollection()
+    this.party = strongestParty(this.collection)
     this.catchNotice = null
     this.combo = emptyCombo
     this.rapidUntil = 0
-    this.cooldowns = [0, 0, 0, 0]
+    this.cooldowns = Array.from({ length: partySize }, () => 0)
     this.active = this.score = this.caught = this.time = 0
     this.level = 1
     this.mode = mode
     this.hp = this.maxHp
     this.result = null
+    this.gunType = 'pulse'
+    this.gun.setType?.('pulse')
     this.slot(0)
     this.startLevel()
   }
 
   advanceLevel() {
-    if (!this.levelComplete || this.result || this.pendingCatch || (this.mode !== 'endless' && this.level >= levels.length)) return false
+    if (!this.levelComplete || this.result || (this.mode !== 'endless' && this.level >= levels.length)) return false
     this.level++
     this.repair(levelRepair)
     this.startLevel(this.mode === 'endless')
@@ -243,6 +259,17 @@ export class Game {
 
   cycle(direction: -1 | 1) { this.slot(nextSlot(this.party, this.active, direction)) }
 
+  setGun(type: GunType) {
+    if (this.gunType !== type) this.switchAnim = 1
+    this.gunType = type
+    this.gun?.setType?.(type)
+  }
+
+  cycleGun(direction: -1 | 1 = 1) {
+    this.setGun(nextGun(this.gunType, direction))
+    return this.gunType
+  }
+
   look(dx: number, dy: number) {
     this.yaw -= dx * .0024
     this.pitch = T.MathUtils.clamp(this.pitch - dy * .0024, -1.35, 1.33)
@@ -255,31 +282,39 @@ export class Game {
   fire() {
     if (!this.playing || this.time < this.nextFire) return
     const species = this.species, def = roster[species], profile = ammo[species]
+    const gunDef = guns[this.gunType ?? 'pulse']
     const modifiers = surpriseShotModifiers(this.overdrive, this.time < this.rapidUntil)
     const multiplier = levelDamageMultiplier(this.party[this.active]?.level ?? 1) * modifiers.damage
-    this.nextFire = this.time + def.rate * fireInterval(this.level) * modifiers.interval
-    this.recoil = profile.kick
+    this.nextFire = this.time + def.rate * fireInterval(this.level) * modifiers.interval * gunDef.interval
+    this.recoil = profile.kick * gunDef.recoil
     this.flashTime = .095
     this.flash.material.color.set(def.color)
     this.sound('shot', species)
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
     const direction = this.camera.getWorldDirection(new T.Vector3())
     const ray = new T.Ray(this.camera.position, direction)
-    if (isPiercing(species)) {
-      const { origin, velocity } = piercingLaunch(ray, profile.speed)
-      this.projectile('ammo', origin, velocity, def.color, 1, ammoLife, species, def.damage * multiplier, multiplier)
+    const shotSpeed = profile.speed * gunDef.speed
+    const shotDamage = def.damage * multiplier * gunDef.damage
+    const piercing = isPiercing(species) || gunDef.piercing
+    const spreads = gunSpread(this.gunType ?? 'pulse', profile.spread, Math.random())
+    if (piercing) {
+      for (const spread of spreads) {
+        const spreadRay = spread ? new T.Ray(this.camera.position, direction.clone().applyAxisAngle(worldUp, spread)) : ray
+        const { origin, velocity } = piercingLaunch(spreadRay, shotSpeed)
+        this.projectile('ammo', origin, velocity, def.color, gunDef.scale, ammoLife, species, shotDamage, multiplier, true, gunDef.splashRadius, gunDef.splashFactor)
+      }
       return
     }
     const muzzle = this.gun.muzzle.getWorldPosition(new T.Vector3())
-    let depth = profile.speed * ammoLife
+    let depth = shotSpeed * ammoLife
     for (const m of this.monsters) {
       depth = targetDepth(ray, this.monsterCenter(m, this.vec), depth, ammoHitRadiusSquared * m.group.scale.x ** 2)
     }
     if (this.spark) depth = targetDepth(ray, this.spark.position, depth, sparkRadius ** 2)
-    for (const spread of profile.spread) {
+    for (const spread of spreads) {
       const velocity = direction.clone().applyAxisAngle(worldUp, spread).multiplyScalar(depth)
-        .add(this.camera.position).sub(muzzle).normalize().multiplyScalar(profile.speed)
-      this.projectile('ammo', muzzle, velocity, def.color, 1, ammoLife, species, def.damage * multiplier, multiplier)
+        .add(this.camera.position).sub(muzzle).normalize().multiplyScalar(shotSpeed)
+      this.projectile('ammo', muzzle, velocity, def.color, gunDef.scale, ammoLife, species, shotDamage, multiplier, false, gunDef.splashRadius, gunDef.splashFactor)
     }
   }
 
@@ -293,38 +328,32 @@ export class Game {
     const range = this.camera.position.clone()
     range.y = height(range.x, range.z) + .21
     this.burst(range, def.color, radius, .65, true)
-    if (species === 'aqua' || species === 'umbra') {
-      const restored = this.repair(species === 'aqua' ? 28 : 12)
+    if (species === 'aqua' || species === 'umbra' || species === 'steel') {
+      const restored = this.repair(species === 'aqua' ? 28 : species === 'steel' ? 24 : 12)
       this.message(`${def.ability} · ${restored ? `+${restored} integrity` : 'suit at full integrity'}`)
     } else this.message(def.ability + ' unleashed')
     this.recoil = .6
     for (const m of [...this.monsters]) {
       const dx = m.x - range.x, dz = m.z - range.z, distance = Math.hypot(dx, dz)
       if (distance > radius) continue
-      if (species === 'volt' || species === 'cryo' || species === 'leaf') m.root = species === 'volt' ? 2.1 : 4
+      if (species === 'volt' || species === 'cryo' || species === 'leaf' || species === 'storm' || species === 'void') {
+        m.root = Math.max(m.root, species === 'volt' ? 2.1 : species === 'storm' ? 2.4 : species === 'void' ? 2.2 : 4)
+      }
       if (species === 'terra' || species === 'aether') m.root = Math.max(m.root, species === 'terra' ? 3 : 2.5)
-      if (species === 'pyro' || species === 'solar') {
-        applyBurn(m, species === 'solar' ? 4 : 3, (species === 'solar' ? 9 : 5.5) * multiplier)
+      if (species === 'pyro' || species === 'solar' || species === 'venom' || species === 'magma' || species === 'void') {
+        const dur = species === 'solar' || species === 'venom' || species === 'magma' ? 4 : species === 'void' ? 3.5 : 3
+        const dps = species === 'solar' ? 9 : species === 'magma' ? 8.5 : species === 'void' ? 8 : species === 'venom' ? 7.5 : 5.5
+        applyBurn(m, dur, dps * multiplier)
       }
       if (species === 'aether') applyBurn(m, 3.5, 7 * multiplier)
-      if ((species === 'aqua' || species === 'plasma' || species === 'gale' || species === 'umbra') && distance > .1) {
-        const push = species === 'aqua' ? 3 : species === 'gale' ? 6 : -T.MathUtils.clamp(distance - 1.5, 0, 4)
+      if (species === 'venom') m.slow = Math.max(m.slow, 3)
+      if ((species === 'aqua' || species === 'plasma' || species === 'gale' || species === 'umbra' || species === 'steel' || species === 'magma' || species === 'storm' || species === 'void') && distance > .1) {
+        const push = species === 'aqua' ? 3 : species === 'gale' ? 6 : species === 'steel' || species === 'storm' ? 4 : species === 'magma' ? 3.5 : -T.MathUtils.clamp(distance - 1.5, 0, 4.5)
         displace(m, range.x, range.z, push)
-        m.slow = 3
+        m.slow = Math.max(m.slow, 3)
       }
       this.damage(m, damage * multiplier, species)
     }
-  }
-
-  resolveCatch(replacement?: number) {
-    const species = this.pendingCatch
-    if (!species) return
-    if (replacement === undefined) {
-      this.showCatchNotice(species, `Released ${roster[species].name} · party unchanged`, 'success')
-    } else if (!this.linkCatch(species, replacement)) return
-    this.pendingCatches.shift()
-    if (!this.pendingCatch && !this.monsters.length) this.settleEncounter()
-    return true
   }
 
   private showCatchNotice(species: Species, text: string, tone: 'success' | 'miss', slot?: number) {
@@ -332,16 +361,36 @@ export class Game {
     this.catchNotice = { text: `${text} · ${rarityLabel[rarity]}`, rarity, tone, slot, until: this.time + (tone === 'success' ? 4 : 2.3) }
   }
 
-  private linkCatch(species: Species, replacement?: number, shiny = false) {
-    const result = addCatch(this.party, species, replacement, shinyCatchLevels(shiny))
-    if (!result) return false
-    if (!result.leveledUp) this.cooldowns[result.slot] = 0
-    if (result.slot === this.active) this.tintGun()
+  private linkCatch(species: Species, shiny = false) {
+    const previousSpecies = this.party[this.active]?.species
+    const prevCooldowns = new Map<Species, number>()
+    this.party.forEach((member, idx) => {
+      if (member) prevCooldowns.set(member.species, this.cooldowns[idx] ?? 0)
+    })
+    const result = captureMonster(this.collection, species, shinyCatchLevels(shiny))
+    this.party = result.party
+    this.cooldowns = this.party.map(member => member ? (prevCooldowns.get(member.species) ?? 0) : 0)
+    if (previousSpecies) {
+      const keptIndex = this.party.findIndex(member => member?.species === previousSpecies)
+      if (keptIndex >= 0) this.active = keptIndex
+      else if (!this.party[this.active]) this.active = Math.max(0, this.party.findIndex(Boolean))
+    }
+    this.tintGun()
     const name = (shiny ? '★ Shiny ' : '') + roster[species].name
-    this.showCatchNotice(species, result.leveledUp ? `${name} leveled up to Lv.${result.level}!` : result.replaced
-      ? `${name} Lv.${result.level} replaced ${roster[result.replaced.species].name} in slot ${result.slot + 1}`
-      : `Caught ${name} Lv.${result.level}! Linked to slot ${result.slot + 1}`, 'success', result.slot)
-    return true
+    let text: string
+    if (result.promoted) {
+      text = `${name} Lv.${result.level} promoted to active #${result.slot! + 1}!`
+    } else if (result.leveledUp) {
+      text = `${name} leveled up to Lv.${result.level}!`
+    } else if (result.inActiveParty && result.displaced) {
+      text = `Caught ${name} Lv.${result.level}! Active #${result.slot! + 1} · ${roster[result.displaced.species].name} to reserve`
+    } else if (result.inActiveParty) {
+      text = `Caught ${name} Lv.${result.level}! Active #${result.slot! + 1}`
+    } else {
+      text = `Caught ${name} Lv.${result.level}! Stored in reserve (${result.totalCollected} collected)`
+    }
+    this.showCatchNotice(species, text, 'success', result.slot ?? undefined)
+    return result
   }
 
   private resize() {
@@ -446,7 +495,7 @@ export class Game {
   }
 
   private spawn(species: Species, x: number, z: number, index: number, apex: boolean) {
-    const visual = makeCreature(species)
+    const visual = makeCreature(species, apex)
     const shiny = !apex && isShinySpawn(apex, Math.random())
     let aura: T.Mesh | undefined
     if (shiny) {
@@ -495,12 +544,7 @@ export class Game {
     if (captured) {
       this.caught++
       this.sound('caught')
-      if (!this.linkCatch(m.species, undefined, m.shiny) &&
-          !(m.shiny && this.linkCatch(m.species, nextSlot(this.party, this.active, 1), true))) {
-        this.pendingCatches.push(m.species)
-        this.keys.clear()
-        this.firing = false
-      }
+      this.linkCatch(m.species, m.shiny)
     } else {
       this.showCatchNotice(m.species, `${def.name} defeated · escaped capture`, 'miss')
       this.sound('escaped')
@@ -508,7 +552,7 @@ export class Game {
     this.inWave++
     if (this.monsters.length) return
     for (const shot of this.shots) if (shot.kind === 'enemy') shot.life = 0
-    if (!this.pendingCatch) this.settleEncounter()
+    this.settleEncounter()
   }
 
   private settleEncounter() {
@@ -566,7 +610,7 @@ export class Game {
     this.feedback('end')
   }
 
-  private projectile(kind: Shot['kind'], position: T.Vector3, velocity: T.Vector3, color: string, size: number, life: number, species?: Species, damage = 0, levelMultiplier = 1) {
+  private projectile(kind: Shot['kind'], position: T.Vector3, velocity: T.Vector3, color: string, size: number, life: number, species?: Species, damage = 0, levelMultiplier = 1, piercing = false, splashRadius = 0, splashFactor = 0) {
     let material = this.shotMaterials.get(color)
     if (!material) {
       material = new T.MeshBasicMaterial({ color })
@@ -578,7 +622,7 @@ export class Game {
     mesh.scale.setScalar(size)
     if (profile) {
       const [x, y, z] = profile.shape
-      mesh.scale.set(x, y, z)
+      mesh.scale.set(x * size, y * size, z * size)
       const tail = new T.Mesh(shardGeometry, new T.MeshBasicMaterial({ color, transparent: true, opacity: .47, depthWrite: false }))
       tail.scale.set(.67, .67, profile.tail)
       tail.position.z = -profile.tail - .35
@@ -586,7 +630,7 @@ export class Game {
     } else mesh.scale.z *= 1.3
     mesh.quaternion.setFromUnitVectors(shotAxis, velocity.clone().normalize())
     this.scene.add(mesh)
-    this.shots.push({ mesh, velocity, life, kind, species, damage, levelMultiplier, hit: new Set() })
+    this.shots.push({ mesh, velocity, life, kind, species, damage, levelMultiplier, hit: new Set(), piercing, splashRadius, splashFactor })
   }
 
   private burst(position: T.Vector3, color: string, size: number, duration: number, flat = false) {
@@ -696,7 +740,7 @@ export class Game {
       if (m.warning.visible) {
         const attack = wildAttacks[m.species]
         m.warning.position.set(m.x, groundY + .19, m.z)
-        m.warning.scale.setScalar(attack.kind === 'melee' ? attack.range : m.apex ? 1.8 : 1.15)
+        m.warning.scale.setScalar(attack.kind === 'melee' ? (m.apex ? attack.range * 1.15 : attack.range) : m.apex ? 1.8 : 1.15)
       }
 
       // Ground status ring (pinned to ground Y)
@@ -737,12 +781,23 @@ export class Game {
       m.attack = (m.apex ? 1.9 : attack.recovery) + (m.phase % .4)
       m.lunge = attack.kind === 'melee' ? 1 : .85
       if (attack.kind === 'melee') {
-        if (distance < attack.range && this.lift < .8) this.hurt(attack.damage)
+        const reach = m.apex ? attack.range * 1.15 : attack.range
+        if (distance < reach && this.lift < .8) this.hurt(attack.damage)
+        if (m.apex) {
+          const pos = new T.Vector3(m.x, height(m.x, m.z) + 1.4, m.z)
+          const direction = m.aim.clone().sub(pos).normalize()
+          for (const offset of [-.45, -.15, .15, .45]) {
+            const velocity = direction.clone().applyAxisAngle(worldUp, offset).multiplyScalar(11)
+            this.projectile('enemy', pos, velocity, roster[m.species].color, .24, 2.8, undefined, Math.round(attack.damage * .75))
+          }
+        }
       } else {
         const pos = new T.Vector3(m.x, height(m.x, m.z) + (m.apex ? 1.8 : 1.34), m.z)
         const direction = m.aim.clone().sub(pos).normalize()
-        const spread = m.apex ? [-.28, 0, .28] : m.species === 'solar' ? [-.17, 0, .17]
-          : m.species === 'plasma' ? [0, .09] : m.species === 'aqua' ? [0, .18] : [0]
+        const spread = m.apex
+          ? (m.species === 'void' ? [-.42, -.21, 0, .21, .42] : m.species === 'aether' ? [-.30, -.10, .10, .30] : m.species === 'storm' ? [-.22, 0, .22] : [-.28, 0, .28])
+          : m.species === 'solar' || m.species === 'void' ? [-.17, 0, .17]
+          : m.species === 'plasma' || m.species === 'storm' ? [0, .09] : m.species === 'aqua' ? [0, .18] : [0]
         for (const offset of spread) {
           const velocity = direction.clone().applyAxisAngle(worldUp, offset).multiplyScalar(attack.speed)
           this.projectile('enemy', pos, velocity, roster[m.species].color, m.apex ? .25 : .17, 3.1, undefined, attack.damage)
@@ -780,9 +835,9 @@ export class Game {
       shot.life -= dt
       if (shot.life <= 0) continue
       const pos = shot.mesh.position
-      if (shot.species === 'leaf' || shot.species === 'umbra') {
+      if (shot.species === 'leaf' || shot.species === 'umbra' || shot.species === 'void') {
         let nearest: Wild | undefined
-        let best = shot.species === 'umbra' ? 5.5 : 4.4
+        let best = shot.species === 'void' ? 6.2 : shot.species === 'umbra' ? 5.5 : 4.4
         for (const m of this.monsters) {
           if (shot.hit.has(m)) continue
           const dist = this.monsterCenter(m, this.vec).sub(pos)
@@ -820,9 +875,10 @@ export class Game {
         }
         contacts.sort((a, b) => a.point.distanceToSquared(old) - b.point.distanceToSquared(old))
         for (const { m, point } of contacts) {
+          const shotPiercing = Boolean(shot.piercing || (shot.species && isPiercing(shot.species)))
           if (!m) {
             this.popSpark()
-            if (!shot.species || !isPiercing(shot.species)) { shot.life = 0; break }
+            if (!shotPiercing) { shot.life = 0; break }
             continue
           }
           if (m.hp <= 0) continue
@@ -830,33 +886,55 @@ export class Game {
           shot.hit.add(m)
           this.burst(point, roster[shot.species].color, .62, .24)
           if (shot.species === 'pyro') applyBurn(m, 1.4, 5.5 * shot.levelMultiplier)
+          if (shot.species === 'venom') { applyBurn(m, 2.2, 6.5 * shot.levelMultiplier); m.slow = Math.max(m.slow, 1.2) }
+          if (shot.species === 'magma') applyBurn(m, 2.4, 7.5 * shot.levelMultiplier)
           if (shot.species === 'aqua') m.slow = 2.2
           if (shot.species === 'cryo') m.slow = 1.1
           if (shot.species === 'umbra') {
             m.slow = Math.max(m.slow, 1.8)
             this.repair(2)
           }
-          if (shot.species === 'terra') displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, 2.1)
+          if (shot.species === 'terra' || shot.species === 'steel') {
+            displace(m, point.x - shot.velocity.x, point.z - shot.velocity.z, shot.species === 'terra' ? 2.1 : 1.8)
+          }
           this.damage(m, shot.damage * elementalMultiplier(shot.species, m.species, m.apex), shot.species)
-          if (shot.species === 'terra') {
-            this.burst(point, roster.terra.color, 2.8, .32, true)
+          if (shot.species === 'terra' || shot.species === 'magma') {
+            const radius = shot.species === 'terra' ? 2.8 : 2.6
+            this.burst(point, roster[shot.species].color, radius, .32, true)
             for (const other of [...this.monsters]) {
-              if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < 2.8) {
+              if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < radius) {
                 displace(other, point.x, point.z, 1.2)
-                this.damage(other, shot.damage * .45 * elementalMultiplier('terra', other.species, other.apex), 'terra')
+                this.damage(other, shot.damage * .45 * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
               }
             }
           }
-          if (shot.species === 'volt') {
+          if (shot.species === 'void') {
+            this.burst(point, roster.void.color, 3.2, .3, true)
+            for (const other of [...this.monsters]) {
+              if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < 3.4) {
+                displace(other, point.x, point.z, -1.6)
+              }
+            }
+          }
+          if (shot.splashRadius && shot.splashRadius > 0) {
+            this.burst(point, roster[shot.species].color, shot.splashRadius, .34, true)
+            for (const other of [...this.monsters]) {
+              if (other !== m && Math.hypot(other.x - point.x, other.z - point.z) < shot.splashRadius) {
+                displace(other, point.x, point.z, 1.4)
+                this.damage(other, shot.damage * (shot.splashFactor ?? .55) * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
+              }
+            }
+          }
+          if (shot.species === 'volt' || shot.species === 'storm') {
             const other = this.monsters.find(candidate => candidate !== m && Math.hypot(candidate.x - m.x, candidate.z - m.z) < 5.4)
             if (other) {
               const end = this.monsterCenter(other, new T.Vector3())
               const bolt = this.projectileArc(point, end)
               this.bursts.push({ mesh: bolt, duration: .15, age: 0, size: 0 })
-              this.damage(other, 9 * shot.levelMultiplier * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
+              this.damage(other, (shot.species === 'storm' ? 8 : 9) * shot.levelMultiplier * elementalMultiplier(shot.species, other.species, other.apex), shot.species)
             }
           }
-          if (!isPiercing(shot.species)) { shot.life = 0; break }
+          if (!shotPiercing) { shot.life = 0; break }
         }
       }
       if (pos.y < height(pos.x, pos.z) + .08) shot.life = 0
@@ -982,6 +1060,9 @@ export class Game {
     this.gun.group.position.set(side + Math.sin(t * 4.5) * .009 + bobX, -.47 + Math.sin(t * 3.8) * .007 + this.recoil * .045 - bobY - dip, -1.16 + this.recoil * .22)
     this.gun.group.scale.setScalar(gunScale)
     this.gun.group.rotation.set(.055 + this.recoil * .26 - dip * 1.1, .25, -.09 - this.recoil * .055)
+    if (this.gunType === 'repeater' && (this.firing || this.recoil > .05)) {
+      this.gun.rotary.rotation.z += dt * (10 + this.recoil * 18)
+    }
     this.gun.core.emissiveIntensity = .71 + this.recoil * 1.2 + Math.sin(t * 3.8) * .08
     this.gun.group.visible = this.running
     this.tags.hidden = !this.running

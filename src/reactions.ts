@@ -14,8 +14,8 @@ export function elementalReaction(element: Species, status: Readonly<Record<Stat
   if (fire && status.shock > 0) return { ...overload, consume: 'shock' }
   if ((element === 'volt' || element === 'storm') && status.burn > 0) return { ...overload, consume: 'burn' }
   if (fire && status.slow > 0) return { ...vaporize, consume: 'slow' }
-  if ((element === 'aqua' || element === 'cryo') && status.burn > 0) return { ...vaporize, consume: 'burn' }
-  if (element === 'terra' || element === 'steel') {
+  if ((element === 'aqua' || element === 'cryo' || element === 'coral') && status.burn > 0) return { ...vaporize, consume: 'burn' }
+  if (element === 'terra' || element === 'steel' || element === 'sand') {
     if (status.root > 0) return { ...shatter, consume: 'root' }
     if (status.slow > 0) return { ...shatter, consume: 'slow' }
   }

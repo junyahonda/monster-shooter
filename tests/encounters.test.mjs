@@ -105,6 +105,7 @@ test('endless cycles the arena themes, grows waves and rarity, and picks exactly
     assert.equal(final.members.filter(id => id === final.apex).length, level % 3 === 0 ? 1 : 0)
   }
   assert.notEqual(getEndlessZone(3).waves.at(-1).apex, getEndlessZone(6).waves.at(-1).apex)
+  assert.equal(getEndlessZone(18).waves.at(-1).apex, 'chrono')
 })
 
 test('endless falls back to the first arena for invalid levels and bounds late-stage waves and firing intervals', () => {

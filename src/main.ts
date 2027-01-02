@@ -42,6 +42,10 @@ const portrait = (kind: Species) => {
     magma: 'M7 26 3 15l9 2 4-11 8 7 8-7 4 11 9-2-4 11',
     storm: 'M8 26 2 13l12 3 5-11 5 9 5-9 5 11 12-3-6 13',
     void: 'M7 26 2 10l12 6 10-12 10 12 12-6-5 16',
+    crystal: 'M6 27 3 15l8 2 4 7m18 0 4-7 8-2-3 12M14 9l4-7 4 6-4 7Zm12 1 5-7 4 7-5 6Z',
+    coral: 'M11 22 7 14 4 12 2 6l4-1 4 6 3-1-1-7 4 1 2 9-4 9Zm26 0 4-8 3-2 2-6-4-1-4 6-3-1 1-7-4 1-2 9 4 9Z',
+    sand: 'M9 25 3 20 4 9 11 3l-2 10 7 5Zm30 0 6-5-1-11-7-6 2 10-7 5ZM20 17l4-10 4 10Z',
+    chrono: 'M5 28 1 17l11 3 3 9m18 0 3-9 11-3-4 11M17 3h14l-2 5-4 2 4 2 2 5H17l2-5 4-2-4-2Z',
   }
   return `<svg aria-hidden="true" viewBox="0 0 48 44" fill="none"><path d="${top[kind]}" fill="currentColor" stroke="#102739" stroke-width="2.2" stroke-linejoin="round"/><path d="M6 27c0-8 7-13 18-13s18 5 18 13-7 13-18 13S6 35 6 27Z" fill="currentColor" stroke="#102739" stroke-width="2.2"/><path d="M14 28c0-3 2.1-5 4.2-5s3.8 2 3.8 5-1.5 5-3.8 5-4.2-2-4.2-5Zm12 0c0-3 1.5-5 3.8-5s4.2 2 4.2 5-2 5-4.2 5-3.8-2-3.8-5Z" fill="#102739"/><path d="M16.7 26h.1m11.9 0h.1" stroke="#fff8d7" stroke-linecap="round" stroke-width="2.5"/><path d="M22 34q2 2 4 0" stroke="#102739" stroke-linecap="round" stroke-width="1.5"/></svg>`
 }

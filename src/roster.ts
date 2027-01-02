@@ -15,6 +15,10 @@ export const roster = {
   magma: { name: 'Magmadon', element: 'Magma', rarity: 'rare', color: '#ff6442', glyph: '▲', ammo: 'Lava shells', ability: 'Eruption', cooldown: 15, rate: .49, damage: 26 },
   storm: { name: 'Tempestus', element: 'Storm', rarity: 'rare', color: '#76b9ff', glyph: '☈', ammo: 'Cyclone bolts', ability: 'Thunderfall', cooldown: 14, rate: .36, damage: 24 },
   void: { name: 'Voidmaw', element: 'Void', rarity: 'legendary', color: '#c87dff', glyph: '◉', ammo: 'Singularity orbs', ability: 'Void Collapse', cooldown: 16, rate: .50, damage: 35 },
+  crystal: { name: 'Crystalkin', element: 'Crystal', rarity: 'common', color: '#ff84c8', glyph: '❖', ammo: 'Prism needles', ability: 'Crystal Barrage', cooldown: 13, rate: .33, damage: 16 },
+  coral: { name: 'Reefling', element: 'Coral', rarity: 'common', color: '#ff8c82', glyph: '❀', ammo: 'Bubble bursts', ability: 'Reef Pulse', cooldown: 14, rate: .40, damage: 11 },
+  sand: { name: 'Dunefang', element: 'Sand', rarity: 'rare', color: '#f0c478', glyph: '◬', ammo: 'Dune spikes', ability: 'Sandstorm', cooldown: 14, rate: .35, damage: 24 },
+  chrono: { name: 'Chronosyn', element: 'Chrono', rarity: 'legendary', color: '#7ef5d8', glyph: '⏳', ammo: 'Chrono lances', ability: 'Time Dilation', cooldown: 16, rate: .47, damage: 33 },
 } as const
 
 export type Species = keyof typeof roster

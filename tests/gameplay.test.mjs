@@ -754,7 +754,7 @@ test('a legacy tab overwriting expedition progress cannot erase migrated or new 
 })
 
 test('the new abilities damage nearby targets and apply their distinct effects', t => {
-  for (const species of ['terra', 'gale', 'umbra', 'aether', 'venom', 'steel', 'magma', 'storm', 'void']) {
+  for (const species of ['terra', 'gale', 'umbra', 'aether', 'venom', 'steel', 'magma', 'storm', 'void', 'crystal', 'coral', 'sand', 'chrono']) {
     const nearby = Object.assign(wild('volt', 100), { x: 4, root: 0, burn: 0, slow: 0 })
     const far = Object.assign(wild('volt', 100), { x: 30, root: 0, burn: 0, slow: 0 })
     const game = gameWith(nearby, far)
@@ -773,6 +773,27 @@ test('the new abilities damage nearby targets and apply their distinct effects',
     if (species === 'umbra') assert.ok(nearby.x < 4 && game.hp > 70)
     if (species === 'aether' || species === 'venom' || species === 'magma') assert.ok(nearby.burn > 0)
     if (species === 'void') assert.ok(nearby.x < 4 && nearby.slow > 0)
+    if (species === 'crystal') assert.equal(nearby.root, 2.6)
+    if (species === 'coral') assert.ok(nearby.x > 8 && nearby.slow === 3)
+    if (species === 'sand') assert.equal(nearby.slow, 4)
+    if (species === 'chrono') assert.ok(nearby.root === 3 && nearby.slow === 6)
+  }
+})
+
+test('prism needles fire in pairs and bubble bursts fire in a wider triple spread', t => {
+  for (const [species, count] of [['crystal', 2], ['coral', 3]]) {
+    const game = gameWith()
+    game.camera = new PerspectiveCamera()
+    game.gun = { muzzle: new Group() }
+    game.flash = { material: { color: { set() {} } } }
+    game.yaw = game.pitch = game.nextFire = 0
+    const projectile = t.mock.method(game, 'projectile', () => {})
+    game.slot(addSpecies(game, species).slot)
+    game.fire()
+    assert.equal(projectile.mock.callCount(), count)
+    const horizontalSpeeds = projectile.mock.calls.map(({ arguments: args }) => args[2].x)
+    assert.equal(new Set(horizontalSpeeds).size, count)
+    assert.ok(Math.min(...horizontalSpeeds) < 0 && Math.max(...horizontalSpeeds) > 0)
   }
 })
 
@@ -797,6 +818,36 @@ test('boulder rounds splash, shadow bolts repair, and prism bolts hit through a 
     }
     if (species === 'umbra') assert.ok(target.slow > 0 && game.hp === 92 && game.damage.mock.callCount() === 1)
     if (species === 'aether') assert.ok(shot.hit.has(behind) && game.shots.includes(shot))
+  }
+})
+
+test('bubble bursts slow, dune spikes splash, and chrono lances pierce and slow', t => {
+  for (const species of ['coral', 'sand', 'chrono']) {
+    const target = wild('volt', 100)
+    const behind = Object.assign(wild('volt', 100), { x: 2 })
+    const game = gameWith(target, behind)
+    game.vec = new Vector3()
+    game.damage = t.mock.fn()
+    const mesh = new Group()
+    mesh.position.set(-1, 1.02, 0)
+    const shot = { mesh, kind: 'ammo', species, velocity: new Vector3(36, 0, 0), levelMultiplier: 1, damage: 22, hit: new Set(), life: 1 }
+    game.shots.push(shot)
+    game.updateShots(.1)
+    assert.equal(game.damage.mock.calls[0].arguments[0], target)
+    if (species === 'coral') {
+      assert.equal(target.slow, 1.8)
+      assert.equal(game.damage.mock.callCount(), 1)
+    }
+    if (species === 'sand') {
+      assert.equal(game.damage.mock.calls[1].arguments[0], behind)
+      assert.ok(game.damage.mock.calls[1].arguments[1] < game.damage.mock.calls[0].arguments[1])
+      assert.equal(shot.hit.has(behind), false)
+    }
+    if (species === 'chrono') {
+      assert.ok(shot.hit.has(behind) && game.shots.includes(shot))
+      assert.equal(target.slow, 2.6)
+      assert.equal(behind.slow, 2.6)
+    }
   }
 })
 

@@ -145,6 +145,7 @@ export class Game {
   private dashVector = { x: 0, z: 0 }
   private last = 0
   private frameId?: number
+  private readonly frameCallback = (now: number) => this.frame(now)
   private inFrame = false
   private needsRender = false
   private arena: ArenaHandle
@@ -203,7 +204,7 @@ export class Game {
   }
 
   private requestFrame() {
-    if (this.playing && !document.hidden && this.frameId === undefined) this.frameId = requestAnimationFrame(this.frame)
+    if (this.playing && !document.hidden && this.frameId === undefined) this.frameId = requestAnimationFrame(this.frameCallback)
   }
 
   private cancelFrame() {
@@ -1205,9 +1206,9 @@ export class Game {
     })
   }
 
-  private frame = (now: number) => {
+  private frame(now: number) {
     this.frameId = undefined
-    if (document.hidden || !this.playing) return
+    if (document.hidden || !this.running) return
     this.inFrame = true
     const dt = Math.min(.05, (now - (this.last || now)) / 1000)
     this.last = now

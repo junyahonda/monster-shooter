@@ -29,7 +29,7 @@ test('frame scheduling stops while paused, hidden or between levels', t => {
     }
   })
   const render = t.mock.fn()
-  const game = Object.assign(Object.create(Game.prototype), { render, wallsKey: 'courtyard:42', frame() {} })
+  const game = Object.assign(Object.create(Game.prototype), { render, wallsKey: 'courtyard:42', frameCallback() {} })
   game.resume()
   game.resume()
   assert.equal(request.mock.callCount(), 1)
@@ -46,6 +46,37 @@ test('frame scheduling stops while paused, hidden or between levels', t => {
   game.levelComplete = false
   game.resume()
   assert.equal(request.mock.callCount(), 2)
+})
+
+test('a zone cleared between animation frames still reaches the HUD without simulating another tick', t => {
+  const previousDocument = globalThis.document
+  globalThis.document = { hidden: false }
+  t.after(() => {
+    if (previousDocument === undefined) delete globalThis.document
+    else globalThis.document = previousDocument
+  })
+  for (const mode of ['expedition', 'endless']) {
+    const game = gameWith()
+    game.mode = mode
+    game.wave = game.zone.waves.length
+    game.arena = { update() {} }
+    game.updateHud = t.mock.fn()
+    game.updateWild = t.mock.fn()
+    game.render = t.mock.fn()
+    game.move = t.mock.fn()
+    game.frameId = 42
+    game.last = 1000
+    game.settleEncounter()
+    assert.equal(game.levelComplete, true)
+    assert.equal(game.running, true)
+
+    game.frame(1016)
+    assert.equal(game.updateHud.mock.callCount(), 1, mode)
+    assert.equal(game.render.mock.callCount(), 1, mode)
+    assert.equal(game.move.mock.callCount(), 0, mode)
+    assert.equal(game.time, 0, mode)
+    assert.equal(game.frameId, undefined, mode)
+  }
 })
 
 test('arena batches cover and decorations, skips unchanged terrain and disposes resized cover batches', t => {

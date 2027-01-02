@@ -59,6 +59,25 @@ test('zones have distinct palettes and formations, and ramp enemy pace and playe
   }
 })
 
+test('expedition maps expand and endless cycles the same distinct terrains and layouts with bounded growth', () => {
+  assert.ok(levels[0].arenaLimit > 33)
+  assert.equal(new Set(levels.map(zone => zone.terrain)).size, levels.length)
+  assert.equal(new Set(levels.map(zone => zone.layout)).size, levels.length)
+  for (let i = 0; i < levels.length; i++) {
+    const zone = levels[i]
+    if (i > 0) assert.ok(zone.arenaLimit > levels[i - 1].arenaLimit)
+    for (const stage of [i + 1, i + 1 + levels.length]) {
+      const endless = getEndlessZone(stage)
+      assert.equal(endless.terrain, zone.terrain)
+      assert.equal(endless.layout, zone.layout)
+    }
+  }
+  assert.ok(getEndlessZone(1).arenaLimit > 33)
+  assert.ok(getEndlessZone(10).arenaLimit > getEndlessZone(1).arenaLimit)
+  assert.equal(getEndlessZone(1_000).arenaLimit, getEndlessZone(10_000).arenaLimit)
+  assert.equal(getEndlessZone(0).arenaLimit, getEndlessZone(1).arenaLimit)
+})
+
 test('every wild attack has a windup and recovery, with different melee ranges and ranged speeds', () => {
   assert.deepEqual(Object.keys(wildAttacks).sort(), Object.keys(roster).sort())
   for (const attack of Object.values(wildAttacks)) {

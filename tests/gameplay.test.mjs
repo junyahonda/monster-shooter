@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createServer } from 'vite'
+import { buildWalls, resolveCircleWalls, terrainHeight } from '../src/maps.ts'
 import { captureMonster, startingCollection, strongestParty } from '../src/roster.ts'
 
 let server, Game, getEndlessZone, levels, loadProgress, recordProgress
@@ -17,7 +18,7 @@ function gameWith(...monsters) {
   const collection = startingCollection()
   const game = Object.assign(Object.create(Game.prototype), {
     collection, party: strongestParty(collection), gunType: 'pulse', active: 0, running: true, monsters, shots: [],
-    time: 0, level: 1, levelComplete: false, result: null, wave: 1, inWave: 0, score: 0, caught: 0, hp: 100, firing: false,
+    time: 0, level: 1, levelComplete: false, result: null, wave: 1, inWave: 0, score: 0, caught: 0, hp: 100, firing: false, walls: [],
     cooldowns: [0, 0, 0, 0, 0], keys: new Set(), sound() {}, burst() {}, message() {}, tintGun() {}, removeWild() {},
   })
   return game
@@ -243,7 +244,7 @@ test('clearing a zone immediately settles and advances with the same collection 
   addSpecies(game, 'leaf')
   addSpecies(game, 'cryo')
   game.camera = new PerspectiveCamera()
-  game.arena = { setPalette: t.mock.fn() }
+  game.arena = { setZone: t.mock.fn() }
   game.spawnWave = t.mock.fn()
   game.bursts = game.damageNumbers = []
   game.shots.push({ kind: 'enemy', life: 1, mesh: new Group() })
@@ -255,7 +256,10 @@ test('clearing a zone immediately settles and advances with the same collection 
   assert.deepEqual([game.level, game.wave, game.score, game.caught, game.hp, game.maxHp], [2, 1, 150, 1, 99, 108])
   assert.ok(game.party.some(member => member?.species === 'volt'))
   assert.equal(game.shots.length, 0)
-  assert.equal(game.arena.setPalette.mock.calls[0].arguments[0].sky, levels[1].palette.sky)
+  assert.equal(game.arena.setZone.mock.calls[0].arguments[0].sky, levels[1].palette.sky)
+  assert.deepEqual(game.arena.setZone.mock.calls[0].arguments.slice(1), [
+    levels[1].terrain, buildWalls(levels[1].layout, levels[1].arenaLimit), levels[1].arenaLimit,
+  ])
   assert.equal(game.spawnWave.mock.callCount(), 1)
   assert.equal(game.advanceLevel(), false)
 })
@@ -282,7 +286,7 @@ test('endless continues past the last expedition zone and keeps the crew, score,
   game.level = levels.length
   game.wave = game.zone.waves.length
   game.camera = new PerspectiveCamera()
-  game.arena = { setPalette: t.mock.fn() }
+  game.arena = { setZone: t.mock.fn() }
   game.spawnWave = t.mock.fn()
   game.bursts = game.damageNumbers = []
   game.score = 1200
@@ -294,7 +298,9 @@ test('endless continues past the last expedition zone and keeps the crew, score,
   assert.equal(game.advanceLevel(), true)
   assert.equal(game.level, levels.length + 1)
   assert.deepEqual(game.zone, getEndlessZone(game.level))
-  assert.deepEqual(game.arena.setPalette.mock.calls[0].arguments[0], levels[0].palette)
+  assert.deepEqual(game.arena.setZone.mock.calls[0].arguments, [
+    levels[0].palette, game.zone.terrain, buildWalls(game.zone.layout, game.zone.arenaLimit), game.zone.arenaLimit,
+  ])
   assert.equal(game.party[0].species, 'umbra')
   assert.equal(game.score, 1200)
   assert.ok(game.firing && game.keys.has('KeyW'))
@@ -311,6 +317,164 @@ test('best score, furthest level, and victory persist through lower-scoring runs
   assert.deepEqual(loadProgress(storage), { bestScore: 3000, furthestLevel: levels.length, completed: true, endlessBestScore: 0, endlessBestLevel: 0 })
   storage.setItem = () => { throw new Error('storage blocked') }
   assert.equal(recordProgress(storage, victory, 5000, 1, false).bestScore, 5000)
+})
+
+test('terrain sets player altitude while walls stop movement and swept monster knockback', () => {
+  const target = Object.assign(wild('leaf', 100), { z: 1 })
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  game.yaw = game.pitch = game.lift = game.jumpSpeed = game.walkBob = 0
+  game.walls = [{ x: 0, z: -2, w: 8, d: 2, h: 4 }]
+  game.keys.add('KeyW')
+  for (let i = 0; i < 40; i++) game.move(.05)
+  assert.ok(game.camera.position.z > -.4 && game.camera.position.z < -.39)
+  game.displace(target, 0, 3, 6)
+  assert.ok(target.z > -.25 && target.z < -.24)
+
+  game.level = 5
+  game.camera.position.set(47, 0, 26)
+  game.yaw = -Math.PI / 2
+  for (let i = 0; i < 40; i++) game.move(.05)
+  const { x, y, z } = game.camera.position
+  assert.ok(x > 42 && x <= game.zone.arenaLimit)
+  assert.equal(y, terrainHeight(game.zone.terrain, x, z) + 2.04)
+})
+
+test('a blocked wild chases around cover rather than winding up through it', () => {
+  const target = Object.assign(wild('leaf', 100), { aggro: true, attack: 0, windup: 0, phase: 0, maxHp: 100, aim: new Vector3() })
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  game.camera.position.set(0, 2.04, -5)
+  game.nextWindup = 0
+  game.walls = [{ x: 0, z: -2.5, w: 4, d: 2, h: 4 }]
+  game.updateWildAttack(target, 0, -5, 5, .05)
+  assert.equal(target.windup, 0)
+  assert.ok(Math.abs(target.x) > 0)
+  target.attack = 100
+  for (let i = 0; i < 120 && target.z > -3.5; i++) {
+    const dx = -target.x, dz = -5 - target.z
+    game.updateWildAttack(target, dx, dz, Math.hypot(dx, dz), .05)
+    assert.equal(resolveCircleWalls(target.x, target.z, .75, game.walls, game.zone.arenaLimit).hit, false)
+  }
+  assert.ok(target.z <= -3.5)
+})
+
+test('both sides hit maze cover before reaching targets behind it, even with piercing ammo', t => {
+  const target = Object.assign(wild('leaf', 100), { z: -3.5 })
+  const game = gameWith(target)
+  game.camera = new PerspectiveCamera()
+  game.camera.position.set(0, 1.66, 0)
+  game.walls = [{ x: 0, z: -2, w: 6, d: 2, h: 4 }]
+  game.vec = new Vector3()
+  game.burst = t.mock.fn()
+  game.damage = t.mock.fn()
+  game.hurt = t.mock.fn()
+  const shot = (kind, z, velocity, y = 1.02) => {
+    const mesh = new Group()
+    mesh.position.set(0, y, z)
+    return { mesh, kind, species: kind === 'ammo' ? 'cryo' : undefined, hit: new Set(), velocity: new Vector3(0, 0, velocity), life: 1 }
+  }
+  game.shots = [shot('ammo', 0, -100), shot('enemy', -5, 100), shot('ammo', 0, -100, 4.1)]
+  game.updateShots(.05)
+  assert.equal(game.shots.length, 1)
+  assert.equal(game.shots[0].mesh.position.y, 4.1)
+  assert.deepEqual(game.burst.mock.calls.map(call => call.arguments[0].z), [-1, -3])
+  assert.equal(game.damage.mock.callCount(), 0)
+  assert.equal(game.hurt.mock.callCount(), 0)
+})
+
+test('homing ammo ignores a nearer covered target and steers only toward a visible one', () => {
+  const covered = Object.assign(wild('leaf', 100), { x: 1, z: -2 })
+  const visible = Object.assign(wild('leaf', 100), { x: -1.5, z: -3.5 })
+  const game = gameWith(covered)
+  game.vec = new Vector3()
+  game.walls = [{ x: .85, z: -1.3, w: 1, d: .7, h: 4 }]
+  const fire = () => {
+    const mesh = new Group()
+    mesh.position.y = 1.02
+    const velocity = new Vector3(0, 0, -20)
+    game.shots = [{ mesh, kind: 'ammo', species: 'leaf', hit: new Set(), velocity, life: 1 }]
+    game.updateShots(.05)
+    return velocity
+  }
+
+  assert.deepEqual(fire().toArray(), [0, 0, -20])
+  game.monsters.push(visible)
+  assert.ok(fire().x < 0)
+})
+
+test('Volt and Storm chain lightning skips covered monsters and arcs to visible ones only', t => {
+  for (const species of ['volt', 'storm']) {
+    const primary = Object.assign(wild('leaf', 100), { z: -3 })
+    const covered = Object.assign(wild('leaf', 100), { x: 2, z: -3 })
+    const visible = Object.assign(wild('leaf', 100), { x: -2, z: -3 })
+    const game = gameWith(primary, covered)
+    game.vec = new Vector3()
+    game.bursts = []
+    game.damage = t.mock.fn()
+    game.projectileArc = t.mock.fn(() => new Group())
+    game.walls = [{ x: 1, z: -3, w: 1, d: 2, h: 4 }]
+    const fire = () => {
+      const mesh = new Group()
+      mesh.position.y = 1.02
+      game.shots = [{ mesh, kind: 'ammo', species, hit: new Set(), velocity: new Vector3(0, 0, -80), life: 1,
+        damage: 10, levelMultiplier: 1 }]
+      game.updateShots(.05)
+    }
+
+    fire()
+    assert.deepEqual(game.damage.mock.calls.map(call => call.arguments[0]), [primary])
+    assert.equal(game.projectileArc.mock.callCount(), 0)
+    game.damage.mock.resetCalls()
+    game.monsters.push(visible)
+    fire()
+    assert.deepEqual(game.damage.mock.calls.map(call => call.arguments[0]), [primary, visible])
+    assert.equal(game.projectileArc.mock.callCount(), 1)
+    assert.equal(game.projectileArc.mock.calls[0].arguments[1].x, visible.x)
+  }
+})
+
+test('chain lightning reaches an exposed monster when the impact point lies on a wall face', t => {
+  const primary = Object.assign(wild('leaf', 100), { x: .75, z: -3.2 })
+  const visible = Object.assign(wild('leaf', 100), { x: 2, z: -3.2 })
+  const game = gameWith(primary, visible)
+  game.vec = new Vector3()
+  game.bursts = []
+  game.damage = t.mock.fn()
+  game.projectileArc = t.mock.fn(() => new Group())
+  game.walls = [{ x: 0, z: -4, w: 1, d: 2, h: 4 }]
+  const mesh = new Group()
+  mesh.position.y = 1.02
+  game.shots = [{ mesh, kind: 'ammo', species: 'volt', hit: new Set(), velocity: new Vector3(0, 0, -80), life: 1,
+    damage: 10, levelMultiplier: 1 }]
+
+  game.updateShots(.05)
+  assert.equal(mesh.position.z, -3)
+  assert.deepEqual(game.damage.mock.calls.map(call => call.arguments[0]), [primary, visible])
+  assert.equal(game.projectileArc.mock.callCount(), 1)
+  assert.equal(game.projectileArc.mock.calls[0].arguments[0].z, -3)
+})
+
+test('wave members including the Apex and Wildspark are displaced from covered spawn positions', t => {
+  const game = gameWith()
+  game.level = 3
+  game.wave = 2
+  game.camera = new PerspectiveCamera()
+  game.scene = new Scene()
+  game.vec = new Vector3()
+  game.yaw = 0
+  game.walls = [{ x: 0, z: -11, w: 22, d: 4, h: 4 }, { x: 0, z: -7, w: 6, d: 2, h: 3 }]
+  game.spawn = t.mock.fn()
+  game.spawnWave()
+  assert.equal(game.spawn.mock.callCount(), game.waveSize)
+  assert.equal(game.spawn.mock.calls.filter(call => call.arguments[4]).length, 1)
+  for (const { arguments: [, x, z, , apex] } of game.spawn.mock.calls) {
+    assert.equal(resolveCircleWalls(x, z, apex ? 1.12 : .75, game.walls, game.zone.arenaLimit).hit, false)
+  }
+  game.time = 2.5
+  game.updateSpark()
+  const { x, z } = game.spark.position
+  assert.equal(resolveCircleWalls(x, z, .85, game.walls, game.zone.arenaLimit).hit, false)
 })
 
 test('a stale tab merges better records saved by another tab before writing', () => {
@@ -439,6 +603,31 @@ test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Fl
   game.cooldowns[pyroSlot] = 0
   game.ability()
   assert.deepEqual([target.burn, target.burnDamage], [3, 5.5])
+})
+
+test('a blocked muzzle falls back to the clear crosshair without changing an unobstructed launch', t => {
+  const game = gameWith()
+  game.camera = new PerspectiveCamera()
+  game.camera.position.set(0, 2, 0)
+  game.gun = { muzzle: new Group() }
+  game.gun.muzzle.position.set(1, 2, -2)
+  game.flash = { material: { color: { set() {} } } }
+  game.yaw = game.pitch = game.nextFire = 0
+  game.walls = [{ x: .7, z: -1, w: .5, d: 1.2, h: 4 }]
+  game.projectile = t.mock.fn()
+
+  game.fire()
+  const [, origin, velocity] = game.projectile.mock.calls[0].arguments
+  assert.deepEqual(origin, game.camera.position)
+  assert.notEqual(origin, game.camera.position)
+  assert.deepEqual(velocity.toArray(), [0, 0, -36])
+
+  game.time = 1
+  game.walls = []
+  game.fire()
+  const [, openOrigin, openVelocity] = game.projectile.mock.calls[1].arguments
+  assert.deepEqual(openOrigin, game.gun.muzzle.position)
+  assert.ok(openVelocity.x < 0)
 })
 
 test('switching gun types changes projectile fan, piercing, and launcher splash behavior', t => {

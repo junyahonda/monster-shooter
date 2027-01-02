@@ -1,5 +1,6 @@
 import { roster } from './roster'
 import type { Rarity, Species } from './roster'
+import type { MazeLayout, TerrainType } from './maps'
 
 type Wave = { members: readonly Species[]; apex?: Species }
 export type GameMode = 'expedition' | 'endless'
@@ -7,6 +8,7 @@ export type ArenaTheme = 'glimmer' | 'canopy' | 'basin' | 'ruins' | 'frost' | 'e
 export type ArenaPalette = { horizon: string; sky: string; zenith: string; ground: string; theme: ArenaTheme }
 type Level = {
   name: string; palette: ArenaPalette; formation: 'line' | 'wedge' | 'flanks'; pace: number
+  arenaLimit: number; terrain: TerrainType; layout: MazeLayout
   waves: readonly Wave[]
 }
 
@@ -15,51 +17,61 @@ export const bossRoster: readonly Species[] = ['storm', 'magma', 'void', 'aether
 export const levels: readonly Level[] = [
   {
     name: 'The Glimmerfields', formation: 'line', pace: 1,
+    arenaLimit: 42, terrain: 'meadow', layout: 'courtyard',
     palette: { theme: 'glimmer', horizon: '#d6f5e6', sky: '#59c4de', zenith: '#217aba', ground: '#ffffff' },
     waves: [{ members: ['leaf', 'volt', 'pyro'] }, { members: ['pyro', 'leaf', 'aqua', 'venom'] }],
   },
   {
     name: 'Whispering Canopy', formation: 'wedge', pace: 1.03,
+    arenaLimit: 44, terrain: 'canopy_hills', layout: 'cross_corridors',
     palette: { theme: 'canopy', horizon: '#ade4a3', sky: '#3aab87', zenith: '#205b58', ground: '#9ad78a' },
     waves: [{ members: ['leaf', 'gale', 'venom'] }, { members: ['terra', 'gale', 'leaf', 'aqua'] }],
   },
   {
     name: 'Tideglass Basin', formation: 'flanks', pace: 1.06,
+    arenaLimit: 46, terrain: 'basin_flats', layout: 'ring_labyrinth',
     palette: { theme: 'basin', horizon: '#a6e9e2', sky: '#409ab6', zenith: '#244f86', ground: '#8de2ee' },
     waves: [{ members: ['aqua', 'volt', 'steel'] }, { members: ['aqua', 'steel', 'volt', 'storm'], apex: 'storm' }],
   },
   {
     name: 'Sunken Ruins', formation: 'line', pace: 1.08,
+    arenaLimit: 48, terrain: 'ruins_terrace', layout: 'grid_ruins',
     palette: { theme: 'ruins', horizon: '#c4c5ad', sky: '#69938a', zenith: '#334962', ground: '#c9b999' },
     waves: [{ members: ['terra', 'steel', 'terra', 'gale'] }, { members: ['volt', 'terra', 'venom', 'umbra'] }],
   },
   {
     name: 'Frostspire Ridge', formation: 'wedge', pace: 1.11,
+    arenaLimit: 50, terrain: 'frost_ridge', layout: 'pillar_maze',
     palette: { theme: 'frost', horizon: '#e4ecff', sky: '#8da9e6', zenith: '#454b91', ground: '#b4c2ff' },
     waves: [{ members: ['cryo', 'pyro', 'cryo', 'steel'] }, { members: ['pyro', 'cryo', 'magma', 'plasma'], apex: 'magma' }],
   },
   {
     name: 'Ember Rift', formation: 'line', pace: 1.17,
+    arenaLimit: 52, terrain: 'ember_crater', layout: 'spiral_fort',
     palette: { theme: 'ember', horizon: '#ffcfab', sky: '#d67a64', zenith: '#843f68', ground: '#ffc98f' },
     waves: [{ members: ['pyro', 'magma', 'volt', 'solar'] }, { members: ['leaf', 'pyro', 'solar', 'magma', 'plasma'] }],
   },
   {
     name: 'Obsidian Wastes', formation: 'wedge', pace: 1.2,
+    arenaLimit: 54, terrain: 'obsidian_canyon', layout: 'canyon_pass',
     palette: { theme: 'obsidian', horizon: '#a87990', sky: '#453b70', zenith: '#222044', ground: '#9b859b' },
     waves: [{ members: ['terra', 'umbra', 'venom', 'umbra'] }, { members: ['cryo', 'steel', 'plasma', 'void'], apex: 'void' }],
   },
   {
     name: 'Nova Hollow', formation: 'flanks', pace: 1.23,
+    arenaLimit: 56, terrain: 'nova_dunes', layout: 'switchbacks',
     palette: { theme: 'nova', horizon: '#ccb5ef', sky: '#795baf', zenith: '#352454', ground: '#b9a1dc' },
     waves: [{ members: ['plasma', 'storm', 'cryo', 'plasma', 'leaf'] }, { members: ['volt', 'plasma', 'storm', 'solar', 'umbra'] }],
   },
   {
     name: 'Astral Spire', formation: 'flanks', pace: 1.27,
+    arenaLimit: 58, terrain: 'astral_steps', layout: 'twin_bastions',
     palette: { theme: 'astral', horizon: '#82a8c9', sky: '#315a98', zenith: '#1d2457', ground: '#91badd' },
     waves: [{ members: ['gale', 'umbra', 'storm', 'aether', 'terra'] }, { members: ['volt', 'aether', 'plasma', 'void'], apex: 'aether' }],
   },
   {
     name: 'Solar Crown', formation: 'wedge', pace: 1.3,
+    arenaLimit: 60, terrain: 'solar_mesa', layout: 'crown',
     palette: { theme: 'solar', horizon: '#ffe1a4', sky: '#f6a650', zenith: '#ac5138', ground: '#f4d58c' },
     waves: [{ members: ['cryo', 'solar', 'magma', 'plasma', 'void'] }, { members: ['pyro', 'solar', 'storm', 'aether'], apex: 'solar' }],
   },
@@ -89,7 +101,7 @@ export function getEndlessZone(level: number): Level {
     if (apex) members.splice(Math.floor(members.length / 2), 0, apex)
     return { members, apex }
   })
-  return { ...location, pace: 1 + Math.min(.85, (stage - 1) * .045), waves }
+  return { ...location, arenaLimit: 44 + Math.min(16, stage - 1), pace: 1 + Math.min(.85, (stage - 1) * .045), waves }
 }
 
 export const levelRepair = 35

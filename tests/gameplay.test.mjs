@@ -851,6 +851,30 @@ test('bubble bursts slow, dune spikes splash, and chrono lances pierce and slow'
   }
 })
 
+test('Aquafin and Cryogem shots slow enemies without shortening Time Dilation', () => {
+  for (const [species, duration] of [['aqua', 2.2], ['cryo', 1.1]]) {
+    const slowed = wild('volt', 100)
+    const fresh = Object.assign(wild('volt', 100), { x: 20 })
+    const game = gameWith(slowed, fresh)
+    game.camera = new PerspectiveCamera()
+    game.vec = new Vector3()
+    game.damage = () => {}
+    game.slot(addSpecies(game, 'chrono').slot)
+    game.ability()
+    assert.equal(slowed.slow, 6)
+    assert.equal(fresh.slow, 0)
+    for (const target of [slowed, fresh]) {
+      const mesh = new Group()
+      mesh.position.set(target.x - 1, 1.02, 0)
+      game.shots.push({ mesh, kind: 'ammo', species, velocity: new Vector3(36, 0, 0),
+        levelMultiplier: 1, damage: 10, hit: new Set(), life: 1 })
+    }
+    game.updateShots(.1)
+    assert.equal(slowed.slow, 6)
+    assert.equal(fresh.slow, duration)
+  }
+})
+
 test('a Pyrokit round and Flame Nova cannot shorten or weaken an active Solar Flare', () => {
   const target = wild('leaf', 100)
   const game = gameWith(target)

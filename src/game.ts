@@ -1088,8 +1088,8 @@ export class Game {
           if (shot.species === 'venom') { applyBurn(m, 2.2, 6.5 * shot.levelMultiplier, true); m.slow = Math.max(m.slow, 1.2) }
           if (shot.species === 'magma') applyBurn(m, 2.4, 7.5 * shot.levelMultiplier)
           if (shot.species === 'volt' || shot.species === 'storm') m.shock = 4
-          if (shot.species === 'aqua') m.slow = 2.2
-          if (shot.species === 'cryo') m.slow = 1.1
+          if (shot.species === 'aqua') m.slow = Math.max(m.slow, 2.2)
+          if (shot.species === 'cryo') m.slow = Math.max(m.slow, 1.1)
           if (shot.species === 'coral' || shot.species === 'chrono') {
             m.slow = Math.max(m.slow, shot.species === 'coral' ? 1.8 : 2.6)
           }
